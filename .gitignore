@@ -155,3 +155,24 @@ vite.config.ts.timestamp-*
 .nx/cache
 .nx/workspace-data
 .nx/migrate-runs
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+
+# SQLite & local uploads
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite*
+backend/data/
+backend/uploads/
+
+# Capacitor
+.capacitor/
+
