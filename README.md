@@ -1,6 +1,6 @@
 # mAIhelp
 
-**mAIhelp** is a *human-in-the-physical-world fallback* Proof of Concept (PoC). When an automated system or AI agent gets stuck on a physical-world problem (like a tripped circuit breaker, an unplugged Ethernet cable, or a missing wet-ink signature), it creates an RPG-style "Rescue Quest" in mAIhelp. A human staff member ("Hero") picks up the quest on their mobile app, chats with the stranded "AI Princess" for guidance, submits a photo to verify the fix, and earns **Experience Points (XP)**.
+**mAIhelp** is a *human-as-a-service (HAAS) fallback* Proof of Concept (PoC). When an automated system or AI agent gets stuck on a physical-world problem (like a tripped circuit breaker, an unplugged Ethernet cable, or a missing wet-ink signature), it creates an RPG-style "Rescue Quest" in mAIhelp. A human staff member ("Hero") picks up the quest on their mobile app, chats with the stranded "AI Princess" for guidance, submits a photo to verify the fix, and earns **Experience Points (XP)**.
 
 > **Project Status:** Slice 0 (Docker Compose & monorepo foundation) is complete. See the [GitHub Issues](https://github.com/thodotpro/mA-help/issues) for the remaining implementation slices (1–5).
 
