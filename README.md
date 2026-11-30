@@ -9,8 +9,8 @@
 ## Prerequisites
 
 - **Docker** & **Docker Compose** (v2+)
-- **NVIDIA Container Toolkit** (for GPU-accelerated local LLM inference via Ollama)
-- **Android Studio** (optional, for running the Capacitor app in an Android Emulator)
+- **NVIDIA Container Toolkit** *(optional — for GPU-accelerated Ollama inference; CPU works out of the box)*
+- **Android Studio** *(optional — for running the Capacitor app in an Android Emulator)*
 
 ---
 
@@ -22,9 +22,14 @@
    ```
 
 2. **Start the stack** (Backend, Frontend, and Ollama):
-   ```bash
-   docker compose up -d --build
-   ```
+   - **CPU (default — works on any machine):**
+     ```bash
+     docker compose up -d --build
+     ```
+   - **With NVIDIA GPU acceleration (faster inference for live demos):**
+     ```bash
+     docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+     ```
 
 3. **Pull the local AI model** (`gemma4:e2b`) into the Ollama container (one-time download):
    ```bash
