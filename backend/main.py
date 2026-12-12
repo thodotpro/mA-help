@@ -6,7 +6,10 @@ import uuid
 from contextlib import asynccontextmanager
 
 import httpx
-from fastapi import FastAPI, Request, Response
+from typing import Annotated
+
+from fastapi import FastAPI, Header, HTTPException, Request, Response
+from langgraph.types import Command
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -91,6 +94,48 @@ def create_quest(body: QuestCreate, request: Request):
         config={"configurable": {"thread_id": quest_id}},
     )
     return {"quest_id": quest_id, **db.get_quest(quest_id)}
+
+
+HeroId = Annotated[str | None, Header()]
+
+
+@app.get("/v1/quests")
+def list_quests(hero_id: str | None = None, status: str | None = None, x_hero_id: HeroId = None):
+    """Quests for a hero (query parameter or X-Hero-Id header), or all quests."""
+    hero_id = hero_id or x_hero_id
+    total_points = None
+    if hero_id:
+        hero = next((h for h in db.list_heroes() if h["id"] == hero_id), None)
+        if hero is None:
+            raise HTTPException(404, f"Unknown hero {hero_id}")
+        total_points = hero["total_points"]
+    return {"quests": db.list_quests(hero_id, status), "total_points": total_points}
+
+
+@app.get("/v1/quests/{quest_id}")
+def get_quest(quest_id: str):
+    quest = db.get_quest(quest_id)
+    if quest is None:
+        raise HTTPException(404, "Quest not found")
+    return {**quest, "messages": db.get_messages(quest_id)}
+
+
+@app.post("/v1/quests/{quest_id}/claim")
+def claim_quest(quest_id: str, request: Request, x_hero_id: HeroId = None):
+    if not x_hero_id:
+        raise HTTPException(400, "X-Hero-Id header required")
+    quest = db.get_quest(quest_id)
+    if quest is None:
+        raise HTTPException(404, "Quest not found")
+    if quest["assigned_hero_id"] != x_hero_id:
+        raise HTTPException(403, "Quest is assigned to another hero")
+    if quest["status"] != "WAITING_FOR_HERO":
+        raise HTTPException(409, f"Quest cannot be claimed in status {quest['status']}")
+    request.app.state.graph.invoke(
+        Command(resume={"type": "claim", "hero_id": x_hero_id}),
+        config={"configurable": {"thread_id": quest_id}},
+    )
+    return db.get_quest(quest_id)
 
 
 # ---------------------------------------------------------------------------
