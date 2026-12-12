@@ -11,7 +11,7 @@ from langgraph.types import interrupt
 
 import db
 from chat import answer
-from classify import classify, select_hero
+from classify import BOUNTY_BY_CATEGORY, classify, select_hero
 from verify import EXTERNAL_FAILED_REPLY, check_photo, external_check
 
 
@@ -88,6 +88,7 @@ def classify_and_assign(state: QuestState) -> dict:
     result = classify(state["source_system"], state["raw_error"], state["location_hint"])
     update = result.model_dump(exclude={"confidence"})
     update["routing_confidence"] = result.confidence
+    update["bounty_points"] = BOUNTY_BY_CATEGORY[result.error_category]
     update["assigned_hero_id"] = select_hero(
         result.required_skill, result.confidence, db.heroes_with_load()
     )

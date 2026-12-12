@@ -55,6 +55,10 @@ Location: {location_hint}
 Error: {raw_error}
 """
 
+# The demo scenarios expect fixed rewards (PRD section 7). The model also suggests a
+# value, but it picked 150 for everything, so the category decides.
+BOUNTY_BY_CATEGORY = {"ELECTRICAL": 150, "NETWORK": 100, "SIGNATURE": 75, "GENERAL": 50}
+
 FALLBACK = Classification(
     error_category="GENERAL",
     required_skill="general",
