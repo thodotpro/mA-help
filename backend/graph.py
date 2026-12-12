@@ -10,6 +10,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import interrupt
 
 import db
+from chat import answer
 from classify import classify, select_hero
 
 
@@ -105,6 +106,33 @@ def await_hero_action(state: QuestState) -> dict:
     return update
 
 
+def answer_question(state: QuestState) -> dict:
+    """Answer the hero's question from the site knowledge, then wait again."""
+    question = state["pending_action"]["text"]
+    quest_id = state["quest_id"]
+    reply = answer(
+        raw_error=state["raw_error"],
+        location_hint=state["location_hint"],
+        knowledge=db.relevant_knowledge(state["error_category"], state["location_hint"]),
+        history=db.get_messages(quest_id),
+        question=question,
+    )
+    db.add_message(quest_id, "HERO", question)
+    db.add_message(quest_id, "AI_PRINCESS", reply)
+    return {
+        "chat_history": [
+            {"role": "user", "content": question},
+            {"role": "assistant", "content": reply},
+        ]
+    }
+
+
+def route_after_hero_action(state: QuestState) -> str:
+    if (state["pending_action"] or {}).get("type") == "question":
+        return "answer_question"
+    return "await_hero_action"
+
+
 def build_graph(conn: sqlite3.Connection) -> CompiledStateGraph:
     """Compile the workflow with checkpoints stored through ``conn``."""
     builder = StateGraph(QuestState)
@@ -114,9 +142,12 @@ def build_graph(conn: sqlite3.Connection) -> CompiledStateGraph:
     builder.add_edge("ingest", "classify_and_assign")
     builder.add_node("await_hero_action", await_hero_action)
     builder.add_edge("classify_and_assign", "await_hero_action")
-    # Questions and photos get their own routes in later issues; until then
-    # every resumed action goes back to waiting.
-    builder.add_edge("await_hero_action", "await_hero_action")
+    builder.add_node("answer_question", answer_question)
+    # Photos get their own route in a later issue; other actions go back to waiting.
+    builder.add_conditional_edges(
+        "await_hero_action", route_after_hero_action, ["answer_question", "await_hero_action"]
+    )
+    builder.add_edge("answer_question", "await_hero_action")
 
     checkpointer = SqliteSaver(conn)
     checkpointer.setup()
