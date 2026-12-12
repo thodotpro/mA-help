@@ -24,17 +24,46 @@ export interface Quest {
   created_at: string
 }
 
+export interface Message {
+  id: number
+  quest_id: string
+  sender: 'AI_PRINCESS' | 'HERO' | 'SYSTEM'
+  body: string
+  created_at: string
+}
+
+export interface QuestDetail extends Quest {
+  messages: Message[]
+}
+
 export interface QuestList {
   quests: Quest[]
   total_points: number | null
 }
 
-async function get<T>(path: string, heroId: string | null = null): Promise<T> {
+async function request<T>(
+  method: 'GET' | 'POST',
+  path: string,
+  heroId: string | null = null,
+  body?: unknown,
+): Promise<T> {
   const headers: Record<string, string> = heroId ? { 'X-Hero-Id': heroId } : {}
-  const response = await fetch(`${API_BASE_URL}${path}`, { headers })
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
   if (!response.ok) throw new Error(`${path} failed with ${response.status}`)
   return (await response.json()) as T
 }
 
+const get = <T>(path: string, heroId: string | null = null) => request<T>('GET', path, heroId)
+
 export const fetchHeroes = () => get<Hero[]>('/v1/heroes')
 export const fetchQuests = (heroId: string | null) => get<QuestList>('/v1/quests', heroId)
+export const fetchQuest = (id: string) => get<QuestDetail>(`/v1/quests/${id}`)
+export const claimQuest = (id: string, heroId: string) =>
+  request<Quest>('POST', `/v1/quests/${id}/claim`, heroId)
+export const sendChat = (id: string, heroId: string, message: string) =>
+  request<{ messages: Message[] }>('POST', `/v1/quests/${id}/chat`, heroId, { message })

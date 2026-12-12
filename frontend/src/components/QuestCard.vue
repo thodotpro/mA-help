@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { RouterLink } from 'vue-router'
 import type { Quest } from '@/api'
 
 const props = defineProps<{ quest: Quest }>()
@@ -15,8 +16,9 @@ const resolved = computed(() => props.quest.status === 'RESOLVED')
 </script>
 
 <template>
-  <article
-    class="overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-lg"
+  <RouterLink
+    :to="{ name: 'quest', params: { id: quest.id } }"
+    class="block overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-lg active:border-amber-400"
     :class="{ 'opacity-60': resolved }"
   >
     <div
@@ -37,5 +39,5 @@ const resolved = computed(() => props.quest.status === 'RESOLVED')
       </p>
       <p class="text-[11px] uppercase tracking-wide text-slate-500">{{ quest.status.replace(/_/g, ' ') }}</p>
     </div>
-  </article>
+  </RouterLink>
 </template>
