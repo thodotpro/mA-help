@@ -1,0 +1,124 @@
+"""Slice 1: ingest -> classify_and_assign -> SQLite.
+
+Run with: docker compose exec backend python -m pytest
+The live test is skipped when Ollama or the model is not available.
+"""
+
+import json
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+import classify
+import db
+import main
+
+ERROR = {
+    "source_system": "Test-Monitor",
+    "raw_error": "Sicherung im Serverraum B ausgefallen",
+    "location_hint": "Serverraum B",
+}
+
+ANSWER = {
+    "error_category": "ELECTRICAL",
+    "required_skill": "electrician",
+    "bounty_points": 150,
+    "quest_title": "The Silent Server Room",
+    "princess_message": "Hero, my lights have gone out!",
+    "verification_criteria": "Breaker is in the ON position.",
+    "confidence": 0.95,
+}
+
+
+@pytest.fixture
+def client():
+    with TestClient(main.app) as c:
+        c.post("/v1/demo/reset")
+        yield c
+
+
+def fake_ollama(monkeypatch, *replies: str) -> list:
+    """Replace the Ollama call; return the list of recorded calls."""
+    calls = []
+
+    def post(url, **kwargs):
+        calls.append(kwargs["json"])
+        reply = replies[min(len(calls), len(replies)) - 1]
+        return httpx.Response(200, json={"response": reply}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(classify.httpx, "post", post)
+    return calls
+
+
+def node_transitions(client, quest_id: str) -> list[str]:
+    config = {"configurable": {"thread_id": quest_id}}
+    history = list(client.app.state.graph.get_state_history(config))
+    # History is newest first; "next" names the node that ran after a checkpoint.
+    return [node for snapshot in reversed(history) for node in snapshot.next]
+
+
+def check_pipeline(client) -> dict:
+    response = client.post("/v1/quests", json=ERROR)
+    assert response.status_code == 201
+    quest_id = response.json()["quest_id"]
+
+    record = db.get_quest(quest_id)
+    assert record["raw_error"] == ERROR["raw_error"]
+    assert record["status"] == "WAITING_FOR_HERO"
+    assert node_transitions(client, quest_id) == ["__start__", "ingest", "classify_and_assign"]
+    return record
+
+
+def test_pipeline(client, monkeypatch):
+    fake_ollama(monkeypatch, json.dumps(ANSWER))
+    record = check_pipeline(client)
+    assert record["error_category"] == "ELECTRICAL"
+    assert record["assigned_hero_id"] == "hero_alex"
+    assert record["bounty_points"] == 150
+
+
+def test_retries_invalid_answer(client, monkeypatch):
+    calls = fake_ollama(monkeypatch, "not json", "{}", json.dumps(ANSWER))
+    assert check_pipeline(client)["assigned_hero_id"] == "hero_alex"
+    assert len(calls) == 3
+
+
+def test_falls_back_after_two_retries(client, monkeypatch):
+    calls = fake_ollama(monkeypatch, "not json")
+    record = check_pipeline(client)
+    assert record["error_category"] == "GENERAL"
+    assert record["assigned_hero_id"] is not None
+    assert len(calls) == 3
+
+
+def hero(hero_id, skills, load, available=True):
+    return {"id": hero_id, "skills": skills, "active_quests": load, "is_available": available}
+
+
+def test_select_hero():
+    heroes = [
+        hero("a", ["electrician", "general"], 2),
+        hero("b", ["electrician", "general"], 1),
+        hero("c", ["general"], 0),
+        hero("d", ["electrician"], 0, available=False),
+    ]
+    assert classify.select_hero("electrician", 0.9, heroes) == "b"
+    assert classify.select_hero("electrician", 0.5, heroes) == "c"
+    assert classify.select_hero("network_ops", 0.9, heroes) == "c"
+    assert classify.select_hero("general", 0.9, []) is None
+
+
+def model_available() -> bool:
+    try:
+        tags = httpx.get(f"{classify.OLLAMA_BASE_URL}/api/tags", timeout=2).json()
+    except (httpx.HTTPError, ValueError):
+        return False
+    return any(m["name"] == classify.OLLAMA_MODEL for m in tags.get("models", []))
+
+
+@pytest.mark.skipif(not model_available(), reason="Ollama model not available")
+def test_live_model(client):
+    record = check_pipeline(client)
+    assert record["error_category"] == "ELECTRICAL"
+    assert record["assigned_hero_id"] == "hero_alex"
