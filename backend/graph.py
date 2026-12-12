@@ -4,7 +4,7 @@ import sqlite3
 from typing import Annotated, Literal, Optional, TypedDict
 
 from langgraph.checkpoint.sqlite import SqliteSaver
-from langgraph.graph import START, StateGraph
+from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import interrupt
@@ -12,6 +12,7 @@ from langgraph.types import interrupt
 import db
 from chat import answer
 from classify import classify, select_hero
+from verify import EXTERNAL_FAILED_REPLY, check_photo, external_check
 
 
 class QuestState(TypedDict):
@@ -132,9 +133,43 @@ def answer_question(state: QuestState) -> dict:
     }
 
 
+def verify_fix(state: QuestState) -> dict:
+    """Check the proof photo with the vision model and, if set, the callback URL."""
+    quest_id = state["quest_id"]
+    db.set_quest_status(quest_id, "VERIFYING")
+    verdict = check_photo(
+        state["raw_error"], state["verification_criteria"] or state["raw_error"],
+        state["latest_photo_path"],
+    )
+    external_ok = external_check(state["callback_url"]) if verdict.passed else False
+    update: dict = {
+        "photo_verified": verdict.passed,
+        "external_verified": external_ok,
+        "verification_feedback": verdict.observed_details,
+    }
+    reply = EXTERNAL_FAILED_REPLY if verdict.passed and not external_ok else verdict.princess_reply
+    db.add_message(quest_id, "AI_PRINCESS", reply)
+    update["chat_history"] = [{"role": "assistant", "content": reply}]
+    if not (verdict.passed and external_ok):
+        db.set_quest_status(quest_id, "NEEDS_RETRY")
+        update["status"] = "NEEDS_RETRY"
+    return update
+
+
+def award_points(state: QuestState) -> dict:
+    """Placeholder until the points ledger exists: resolve the quest."""
+    db.set_quest_status(state["quest_id"], "RESOLVED")
+    return {"status": "RESOLVED"}
+
+
 def route_after_hero_action(state: QuestState) -> str:
-    if (state["pending_action"] or {}).get("type") == "question":
-        return "answer_question"
+    action = (state["pending_action"] or {}).get("type")
+    return {"question": "answer_question", "photo": "verify_fix"}.get(action, "await_hero_action")
+
+
+def route_after_verify(state: QuestState) -> str:
+    if state["photo_verified"] and state["external_verified"]:
+        return "award_points"
     return "await_hero_action"
 
 
@@ -148,11 +183,18 @@ def build_graph(conn: sqlite3.Connection) -> CompiledStateGraph:
     builder.add_node("await_hero_action", await_hero_action)
     builder.add_edge("classify_and_assign", "await_hero_action")
     builder.add_node("answer_question", answer_question)
-    # Photos get their own route in a later issue; other actions go back to waiting.
+    builder.add_node("verify_fix", verify_fix)
+    builder.add_node("award_points", award_points)
     builder.add_conditional_edges(
-        "await_hero_action", route_after_hero_action, ["answer_question", "await_hero_action"]
+        "await_hero_action",
+        route_after_hero_action,
+        ["answer_question", "verify_fix", "await_hero_action"],
     )
     builder.add_edge("answer_question", "await_hero_action")
+    builder.add_conditional_edges(
+        "verify_fix", route_after_verify, ["award_points", "await_hero_action"]
+    )
+    builder.add_edge("award_points", END)
 
     checkpointer = SqliteSaver(conn)
     checkpointer.setup()
