@@ -145,6 +145,24 @@ def list_heroes() -> list[dict]:
     ]
 
 
+def insert_quest(quest: dict) -> None:
+    # OR IGNORE keeps the node safe if LangGraph runs it again.
+    with connect() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO quests "
+            "(id, source_system, raw_error, location_hint, bounty_points, status) "
+            "VALUES (:quest_id, :source_system, :raw_error, :location_hint, "
+            ":bounty_points, :status)",
+            quest,
+        )
+
+
+def get_quest(quest_id: str) -> dict | None:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM quests WHERE id = ?", (quest_id,)).fetchone()
+    return dict(row) if row else None
+
+
 def reset_demo() -> None:
     """Delete all quest data and set hero points back to 0."""
     with connect() as conn:
@@ -152,6 +170,9 @@ def reset_demo() -> None:
         conn.execute("DELETE FROM points_ledger")
         conn.execute("DELETE FROM quest_messages")
         conn.execute("DELETE FROM quests")
+        # LangGraph checkpoint tables belong to the deleted quests.
+        conn.execute("DELETE FROM writes")
+        conn.execute("DELETE FROM checkpoints")
         conn.execute("UPDATE heroes SET total_points = 0")
 
 
