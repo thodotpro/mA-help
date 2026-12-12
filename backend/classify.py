@@ -1,6 +1,5 @@
 """Quest classification with Ollama and deterministic hero routing (PRD 3.2, 3.3)."""
 
-import json
 import logging
 import os
 from typing import Literal
@@ -36,12 +35,18 @@ Categories and skills:
 - SIGNATURE / authorized_signer: wet-ink signatures (German: Unterschrift)
 - GENERAL / general: anything else
 
-Reply with one JSON object matching this JSON schema:
-{schema}
+Reply with exactly one flat JSON object with these keys and nothing else:
+{{"error_category": "<ELECTRICAL|NETWORK|SIGNATURE|GENERAL>",
+ "required_skill": "<electrician|network_ops|authorized_signer|general>",
+ "bounty_points": <integer 25-250>,
+ "quest_title": "<text>",
+ "princess_message": "<text>",
+ "verification_criteria": "<text>",
+ "confidence": <number 0-1>}}
 
-quest_title: short RPG quest name, at most 60 characters.
-princess_message: dramatic distress call from an AI princess, at most 200 characters.
-verification_criteria: what a proof photo must show, at most 120 characters.
+quest_title: short RPG quest name, at most 40 characters.
+princess_message: one short dramatic sentence from an AI princess, at most 100 characters.
+verification_criteria: what a proof photo must show, at most 80 characters.
 bounty_points: 25 to 250 depending on urgency.
 confidence: how sure you are about the category, 0 to 1.
 
@@ -64,7 +69,6 @@ FALLBACK = Classification(
 def classify(source_system: str, raw_error: str, location_hint: str) -> Classification:
     """Ask the model; fall back to a general quest so no incident gets lost."""
     prompt = PROMPT.format(
-        schema=json.dumps(Classification.model_json_schema()),
         source_system=source_system,
         location_hint=location_hint,
         raw_error=raw_error,
@@ -75,17 +79,21 @@ def classify(source_system: str, raw_error: str, location_hint: str) -> Classifi
         "format": "json",
         "stream": False,
         "think": False,
-        "options": {"temperature": 0.2},
+        "options": {"temperature": 0.2, "num_predict": 300},
     }
     for attempt in range(1, MAX_ATTEMPTS + 1):
+        answer = ""
         try:
             response = httpx.post(
                 f"{OLLAMA_BASE_URL}/api/generate", json=payload, timeout=OLLAMA_TIMEOUT
             )
             response.raise_for_status()
-            return Classification.model_validate_json(response.json()["response"])
+            answer = response.json()["response"]
+            return Classification.model_validate_json(answer)
         except (httpx.HTTPError, ValidationError, ValueError, KeyError) as exc:
-            logger.warning("Classification attempt %d failed: %s", attempt, exc)
+            logger.warning(
+                "Classification attempt %d failed: %s | answer: %.200s", attempt, exc, answer
+            )
     return FALLBACK
 
 
