@@ -187,7 +187,15 @@ def upload_photo(quest_id: str, body: PhotoUpload, request: Request, x_hero_id: 
         Command(resume={"type": "photo", "path": str(path), "note": body.note}),
         config={"configurable": {"thread_id": quest_id}},
     )
-    return {"status": db.get_quest(quest_id)["status"], "photo_path": str(path)}
+    status = db.get_quest(quest_id)["status"]
+    replies = [m for m in db.get_messages(quest_id) if m["sender"] == "AI_PRINCESS"]
+    return {
+        "verified": status == "RESOLVED",
+        "status": status,
+        "princess_reply": replies[-1]["body"] if replies else None,
+        "points_awarded": 0,
+        "photo_path": str(path),
+    }
 
 
 # ---------------------------------------------------------------------------

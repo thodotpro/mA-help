@@ -12,6 +12,7 @@ const quest = ref<QuestDetail | null>(null)
 const messages = ref<Message[]>([])
 const draft = ref('')
 const sending = ref(false)
+const inspecting = ref(false)
 const error = ref('')
 const stream = ref<HTMLElement | null>(null)
 
@@ -85,7 +86,9 @@ async function submitPhoto() {
   const image = await capturePhoto()
   if (!image) return
   sending.value = true
+  inspecting.value = true
   error.value = ''
+  await scrollDown()
   try {
     await sendPhoto(props.id, heroId.value, image)
     await load()
@@ -93,6 +96,8 @@ async function submitPhoto() {
     error.value = 'Photo not sent. Please try again.'
   } finally {
     sending.value = false
+    inspecting.value = false
+    await scrollDown()
   }
 }
 
@@ -138,7 +143,12 @@ onMounted(load)
           <template v-if="m.sender !== 'HERO'">👸 </template>{{ m.body }}
         </p>
       </div>
-      <div v-if="sending" class="flex" aria-label="The princess is typing">
+      <div v-if="inspecting" class="flex">
+        <p class="max-w-[85%] animate-pulse rounded-2xl rounded-tl-sm bg-slate-800 px-3 py-2 text-sm italic">
+          👸 AI Princess is inspecting your fix…
+        </p>
+      </div>
+      <div v-else-if="sending" class="flex" aria-label="The princess is typing">
         <p class="flex gap-1 rounded-2xl rounded-tl-sm bg-slate-800 px-3 py-3">
           <span v-for="n in 3" :key="n" class="h-2 w-2 animate-bounce rounded-full bg-slate-400" :style="{ animationDelay: `${n * 120}ms` }" />
         </p>

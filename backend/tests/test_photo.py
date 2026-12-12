@@ -50,8 +50,8 @@ def test_photo_is_stored_and_referenced_by_path(quest):
     state = client.app.state.graph.get_state({"configurable": {"thread_id": quest_id}})
     assert state.values["latest_photo_path"] == str(path)
     assert b64(JPEG) not in json.dumps(state.values, default=str)  # no image in the checkpoint
-    message = db.get_messages(quest_id)[-1]
-    assert (message["sender"], message["body"], message["image_path"]) == ("HERO", "Breaker is on", str(path))
+    message = next(m for m in db.get_messages(quest_id) if m["sender"] == "HERO")
+    assert (message["body"], message["image_path"]) == ("Breaker is on", str(path))
 
 
 def test_retry_replaces_the_file(quest):
