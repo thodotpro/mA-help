@@ -9,6 +9,7 @@ from langgraph.graph.message import add_messages
 from langgraph.graph.state import CompiledStateGraph
 
 import db
+from classify import classify, select_hero
 
 
 class QuestState(TypedDict):
@@ -80,12 +81,26 @@ def ingest(state: QuestState) -> dict:
     return {}
 
 
+def classify_and_assign(state: QuestState) -> dict:
+    result = classify(state["source_system"], state["raw_error"], state["location_hint"])
+    update = result.model_dump(exclude={"confidence"})
+    update["routing_confidence"] = result.confidence
+    update["assigned_hero_id"] = select_hero(
+        result.required_skill, result.confidence, db.heroes_with_load()
+    )
+    update["status"] = "WAITING_FOR_HERO"
+    db.assign_quest(state["quest_id"], update)
+    return update
+
+
 def build_graph(conn: sqlite3.Connection) -> CompiledStateGraph:
     """Compile the workflow with checkpoints stored through ``conn``."""
     builder = StateGraph(QuestState)
     builder.add_node("ingest", ingest)
     builder.add_edge(START, "ingest")
-    builder.add_edge("ingest", END)
+    builder.add_node("classify_and_assign", classify_and_assign)
+    builder.add_edge("ingest", "classify_and_assign")
+    builder.add_edge("classify_and_assign", END)
 
     checkpointer = SqliteSaver(conn)
     checkpointer.setup()

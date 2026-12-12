@@ -157,6 +157,31 @@ def insert_quest(quest: dict) -> None:
         )
 
 
+def heroes_with_load() -> list[dict]:
+    """All heroes plus their number of unresolved quests."""
+    with connect() as conn:
+        load = dict(
+            conn.execute(
+                "SELECT assigned_hero_id, COUNT(*) FROM quests "
+                "WHERE status != 'RESOLVED' AND assigned_hero_id IS NOT NULL "
+                "GROUP BY assigned_hero_id"
+            ).fetchall()
+        )
+    return [{**h, "active_quests": load.get(h["id"], 0)} for h in list_heroes()]
+
+
+def assign_quest(quest_id: str, fields: dict) -> None:
+    with connect() as conn:
+        conn.execute(
+            "UPDATE quests SET error_category = :error_category, "
+            "assigned_hero_id = :assigned_hero_id, quest_title = :quest_title, "
+            "princess_message = :princess_message, "
+            "verification_criteria = :verification_criteria, "
+            "bounty_points = :bounty_points, status = :status WHERE id = :id",
+            {**fields, "id": quest_id},
+        )
+
+
 def get_quest(quest_id: str) -> dict | None:
     with connect() as conn:
         row = conn.execute("SELECT * FROM quests WHERE id = ?", (quest_id,)).fetchone()
