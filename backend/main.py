@@ -14,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 import db
+import uploads
 from classify import OLLAMA_BASE_URL
 from graph import build_graph, initial_state
 
@@ -23,6 +24,7 @@ logger = logging.getLogger("uvicorn.error")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.init_db()
+    uploads.UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(db.DB_PATH, check_same_thread=False)
     try:
         app.state.graph = build_graph(conn)
@@ -138,12 +140,8 @@ def claim_quest(quest_id: str, request: Request, x_hero_id: HeroId = None):
     return db.get_quest(quest_id)
 
 
-class ChatMessage(BaseModel):
-    message: str = Field(min_length=1, max_length=1000)
-
-
-@app.post("/v1/quests/{quest_id}/chat")
-def chat(quest_id: str, body: ChatMessage, request: Request, x_hero_id: HeroId = None):
+def authorize_hero_action(quest_id: str, graph, x_hero_id: str | None) -> dict:
+    """Checks shared by chat and photo: known hero, own quest, workflow waiting for the hero."""
     if not x_hero_id:
         raise HTTPException(400, "X-Hero-Id header required")
     quest = db.get_quest(quest_id)
@@ -151,12 +149,45 @@ def chat(quest_id: str, body: ChatMessage, request: Request, x_hero_id: HeroId =
         raise HTTPException(404, "Quest not found")
     if quest["assigned_hero_id"] != x_hero_id:
         raise HTTPException(403, "Quest is assigned to another hero")
+    state = graph.get_state({"configurable": {"thread_id": quest_id}})
+    if state.next != ("await_hero_action",):
+        raise HTTPException(409, f"Quest cannot take this action in status {quest['status']}")
+    return quest
+
+
+class ChatMessage(BaseModel):
+    message: str = Field(min_length=1, max_length=1000)
+
+
+@app.post("/v1/quests/{quest_id}/chat")
+def chat(quest_id: str, body: ChatMessage, request: Request, x_hero_id: HeroId = None):
     graph = request.app.state.graph
+    authorize_hero_action(quest_id, graph, x_hero_id)
     config = {"configurable": {"thread_id": quest_id}}
-    if graph.get_state(config).next != ("await_hero_action",):
-        raise HTTPException(409, f"Quest cannot be discussed in status {quest['status']}")
     graph.invoke(Command(resume={"type": "question", "text": body.message}), config)
     return {"messages": db.get_messages(quest_id)}
+
+
+class PhotoUpload(BaseModel):
+    image_base64: str = Field(min_length=1)
+    note: str | None = Field(default=None, max_length=500)
+
+
+@app.post("/v1/quests/{quest_id}/photo")
+def upload_photo(quest_id: str, body: PhotoUpload, request: Request, x_hero_id: HeroId = None):
+    graph = request.app.state.graph
+    quest = authorize_hero_action(quest_id, graph, x_hero_id)
+    try:
+        path = uploads.save_proof(quest_id, body.image_base64)
+    except uploads.PhotoTooLarge as exc:
+        raise HTTPException(413, str(exc)) from exc
+    except uploads.InvalidPhoto as exc:
+        raise HTTPException(422, str(exc)) from exc
+    graph.invoke(
+        Command(resume={"type": "photo", "path": str(path), "note": body.note}),
+        config={"configurable": {"thread_id": quest_id}},
+    )
+    return {"status": db.get_quest(quest_id)["status"], "photo_path": str(path)}
 
 
 # ---------------------------------------------------------------------------

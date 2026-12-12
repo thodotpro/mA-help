@@ -210,12 +210,17 @@ def get_messages(quest_id: str) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-def add_message(quest_id: str, sender: str, body: str) -> None:
+def add_message(quest_id: str, sender: str, body: str, image_path: str | None = None) -> None:
     with connect() as conn:
         conn.execute(
-            "INSERT INTO quest_messages (quest_id, sender, body) VALUES (?, ?, ?)",
-            (quest_id, sender, body),
+            "INSERT INTO quest_messages (quest_id, sender, body, image_path) VALUES (?, ?, ?, ?)",
+            (quest_id, sender, body, image_path),
         )
+
+
+def set_proof_photo(quest_id: str, path: str) -> None:
+    with connect() as conn:
+        conn.execute("UPDATE quests SET proof_photo_path = ? WHERE id = ?", (path, quest_id))
 
 
 def relevant_knowledge(category: str | None, location_hint: str | None) -> list[dict]:

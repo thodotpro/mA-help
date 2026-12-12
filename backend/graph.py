@@ -34,7 +34,7 @@ class QuestState(TypedDict):
     # Interactive loop (chat & photo)
     chat_history: Annotated[list[dict], add_messages]
     pending_action: Optional[dict]
-    latest_photo_b64: Optional[str]
+    latest_photo_path: Optional[str]  # file on the data volume, never the image itself
 
     # Verification & resolution
     photo_verified: bool
@@ -69,7 +69,7 @@ def initial_state(
         routing_confidence=0.0,
         chat_history=[],
         pending_action=None,
-        latest_photo_b64=None,
+        latest_photo_path=None,
         photo_verified=False,
         external_verified=False,
         verification_feedback=None,
@@ -103,6 +103,11 @@ def await_hero_action(state: QuestState) -> dict:
         # Side effects go after interrupt(): the node runs again from the top on resume.
         db.set_quest_status(state["quest_id"], "IN_PROGRESS")
         update["status"] = "IN_PROGRESS"
+    elif payload.get("type") == "photo":
+        path = payload["path"]
+        db.set_proof_photo(state["quest_id"], path)
+        db.add_message(state["quest_id"], "HERO", payload.get("note") or "📷 Proof photo", path)
+        update["latest_photo_path"] = path
     return update
 
 
