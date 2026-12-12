@@ -157,8 +157,17 @@ def verify_fix(state: QuestState) -> dict:
 
 
 def award_points(state: QuestState) -> dict:
-    """Placeholder until the points ledger exists: resolve the quest."""
-    db.set_quest_status(state["quest_id"], "RESOLVED")
+    """Credit the bounty to the hero's ledger and close the quest."""
+    points = state["bounty_points"]
+    hero_id = state["assigned_hero_id"]
+    hero = next(h for h in db.list_heroes() if h["id"] == hero_id)
+    db.award_points(
+        state["quest_id"],
+        hero_id,
+        points,
+        reason=f"Quest resolved: {state['quest_title'] or state['raw_error']}",
+        message=f"Victory! The realm is saved. +{points} Bonuspunkte for {hero['display_name']}!",
+    )
     return {"status": "RESOLVED"}
 
 

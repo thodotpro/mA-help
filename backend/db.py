@@ -218,6 +218,45 @@ def add_message(quest_id: str, sender: str, body: str, image_path: str | None = 
         )
 
 
+def award_points(quest_id: str, hero_id: str, points: int, reason: str, message: str) -> bool:
+    """Credit the hero and resolve the quest in one transaction.
+
+    Returns False if the quest was already paid out, so a re-run of the node
+    (for example after a crash) cannot award twice.
+    """
+    with connect() as conn:
+        paid = conn.execute(
+            "SELECT 1 FROM points_ledger WHERE quest_id = ?", (quest_id,)
+        ).fetchone()
+        if paid:
+            return False
+        conn.execute(
+            "INSERT INTO points_ledger (hero_id, quest_id, delta_points, reason) VALUES (?, ?, ?, ?)",
+            (hero_id, quest_id, points, reason),
+        )
+        conn.execute(
+            "UPDATE heroes SET total_points = total_points + ? WHERE id = ?", (points, hero_id)
+        )
+        conn.execute(
+            "UPDATE quests SET status = 'RESOLVED', resolved_at = datetime('now') WHERE id = ?",
+            (quest_id,),
+        )
+        conn.execute(
+            "INSERT INTO quest_messages (quest_id, sender, body) VALUES (?, 'AI_PRINCESS', ?)",
+            (quest_id, message),
+        )
+    return True
+
+
+def points_for_quest(quest_id: str) -> int:
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT COALESCE(SUM(delta_points), 0) FROM points_ledger WHERE quest_id = ?",
+            (quest_id,),
+        ).fetchone()
+    return row[0]
+
+
 def set_proof_photo(quest_id: str, path: str) -> None:
     with connect() as conn:
         conn.execute("UPDATE quests SET proof_photo_path = ? WHERE id = ?", (path, quest_id))

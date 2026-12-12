@@ -73,7 +73,7 @@ def test_bad_photo_asks_for_a_retry_then_accepts_the_next(client, monkeypatch):
     second = submit(client, quest_id).json()
     assert (second["verified"], second["status"]) == (True, "RESOLVED")
     senders = [m["sender"] for m in db.get_messages(quest_id)]
-    assert senders == ["HERO", "AI_PRINCESS", "HERO", "AI_PRINCESS"]
+    assert senders == ["HERO", "AI_PRINCESS", "HERO", "AI_PRINCESS", "AI_PRINCESS"]  # last: victory
 
 
 def test_unreadable_answers_never_pass(client, monkeypatch):
