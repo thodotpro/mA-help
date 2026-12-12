@@ -94,6 +94,17 @@ def test_falls_back_after_two_retries(client, monkeypatch):
     assert len(calls) == 3
 
 
+@pytest.mark.parametrize(
+    ("category", "points"), [("ELECTRICAL", 150), ("NETWORK", 100), ("SIGNATURE", 75), ("GENERAL", 50)]
+)
+def test_bounty_follows_the_category(client, monkeypatch, category, points):
+    # The model suggests 250 every time; the category decides.
+    answer = {**ANSWER, "error_category": category, "bounty_points": 250}
+    fake_ollama(monkeypatch, json.dumps(answer))
+    quest = client.post("/v1/quests", json=ERROR).json()
+    assert quest["bounty_points"] == points
+
+
 def hero(hero_id, skills, load, available=True):
     return {"id": hero_id, "skills": skills, "active_quests": load, "is_available": available}
 
