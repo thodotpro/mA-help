@@ -182,6 +182,34 @@ def assign_quest(quest_id: str, fields: dict) -> None:
         )
 
 
+def list_quests(hero_id: str | None = None, status: str | None = None) -> list[dict]:
+    """Newest first. Quests that are not routed yet (NEW) are hidden unless asked for."""
+    where, params = [], []
+    if hero_id:
+        where.append("assigned_hero_id = ?")
+        params.append(hero_id)
+    if status:
+        where.append("status = ?")
+        params.append(status)
+    else:
+        where.append("status != 'NEW'")
+    with connect() as conn:
+        rows = conn.execute(
+            f"SELECT * FROM quests WHERE {' AND '.join(where)} "
+            "ORDER BY created_at DESC, rowid DESC",
+            params,
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_messages(quest_id: str) -> list[dict]:
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM quest_messages WHERE quest_id = ? ORDER BY id", (quest_id,)
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
 def set_quest_status(quest_id: str, status: str) -> None:
     with connect() as conn:
         conn.execute("UPDATE quests SET status = ? WHERE id = ?", (status, quest_id))
