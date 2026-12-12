@@ -65,8 +65,15 @@ export const fetchQuests = (heroId: string | null) => get<QuestList>('/v1/quests
 export const fetchQuest = (id: string) => get<QuestDetail>(`/v1/quests/${id}`)
 export const claimQuest = (id: string, heroId: string) =>
   request<Quest>('POST', `/v1/quests/${id}/claim`, heroId)
+export interface PhotoResult {
+  verified: boolean
+  status: string
+  princess_reply: string | null
+  points_awarded: number
+}
+
 export const sendPhoto = (id: string, heroId: string, imageBase64: string) =>
-  request<{ status: string }>('POST', `/v1/quests/${id}/photo`, heroId, {
+  request<PhotoResult>('POST', `/v1/quests/${id}/photo`, heroId, {
     image_base64: imageBase64,
   })
 export const sendChat = (id: string, heroId: string, message: string) =>

@@ -1,12 +1,24 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
-import { RouterLink } from 'vue-router'
-import { claimQuest, fetchQuest, sendChat, sendPhoto, type Message, type QuestDetail } from '@/api'
+import { RouterLink, useRouter } from 'vue-router'
+import {
+  claimQuest,
+  fetchHeroes,
+  fetchQuest,
+  sendChat,
+  sendPhoto,
+  type Hero,
+  type Message,
+  type QuestDetail,
+} from '@/api'
+import VictoryModal from '@/components/VictoryModal.vue'
 import { capturePhoto } from '@/camera'
 import { useBoardStore } from '@/stores/board'
 
 const props = defineProps<{ id: string }>()
 const board = useBoardStore()
+const router = useRouter()
+const victory = ref<{ points: number; heroes: Hero[] } | null>(null)
 
 const quest = ref<QuestDetail | null>(null)
 const messages = ref<Message[]>([])
@@ -90,8 +102,11 @@ async function submitPhoto() {
   error.value = ''
   await scrollDown()
   try {
-    await sendPhoto(props.id, heroId.value, image)
+    const result = await sendPhoto(props.id, heroId.value, image)
     await load()
+    if (result.verified) {
+      victory.value = { points: result.points_awarded, heroes: await fetchHeroes() }
+    }
   } catch {
     error.value = 'Photo not sent. Please try again.'
   } finally {
@@ -106,6 +121,13 @@ onMounted(load)
 
 <template>
   <div class="mx-auto flex h-screen max-w-md flex-col">
+    <VictoryModal
+      v-if="victory && heroId"
+      :points="victory.points"
+      :heroes="victory.heroes"
+      :hero-id="heroId"
+      @close="router.push('/')"
+    />
     <header class="border-b border-slate-800 bg-slate-900 p-3">
       <RouterLink to="/" class="text-xs text-slate-400">← Quest board</RouterLink>
       <template v-if="quest">

@@ -188,12 +188,13 @@ def upload_photo(quest_id: str, body: PhotoUpload, request: Request, x_hero_id: 
         config={"configurable": {"thread_id": quest_id}},
     )
     status = db.get_quest(quest_id)["status"]
-    replies = [m for m in db.get_messages(quest_id) if m["sender"] == "AI_PRINCESS"]
+    # The last chat_history entry is the princess's verdict on this photo.
+    history = graph.get_state({"configurable": {"thread_id": quest_id}}).values["chat_history"]
     return {
         "verified": status == "RESOLVED",
         "status": status,
-        "princess_reply": replies[-1]["body"] if replies else None,
-        "points_awarded": 0,
+        "princess_reply": history[-1].content if history else None,
+        "points_awarded": db.points_for_quest(quest_id),
         "photo_path": str(path),
     }
 
