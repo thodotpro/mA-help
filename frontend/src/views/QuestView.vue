@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { claimQuest, fetchQuest, sendChat, type Message, type QuestDetail } from '@/api'
+import { claimQuest, fetchQuest, sendChat, sendPhoto, type Message, type QuestDetail } from '@/api'
+import { capturePhoto } from '@/camera'
 import { useBoardStore } from '@/stores/board'
 
 const props = defineProps<{ id: string }>()
@@ -76,6 +77,22 @@ async function send(text: string) {
   } finally {
     sending.value = false
     await scrollDown()
+  }
+}
+
+async function submitPhoto() {
+  if (sending.value || !canAct.value || !open.value || !heroId.value) return
+  const image = await capturePhoto()
+  if (!image) return
+  sending.value = true
+  error.value = ''
+  try {
+    await sendPhoto(props.id, heroId.value, image)
+    await load()
+  } catch {
+    error.value = 'Photo not sent. Please try again.'
+  } finally {
+    sending.value = false
   }
 }
 
@@ -161,8 +178,8 @@ onMounted(load)
       </template>
       <button
         class="w-full rounded-md bg-emerald-600 py-3 text-sm font-bold text-white disabled:opacity-40"
-        disabled
-        title="Coming with the photo upload"
+        :disabled="sending || !canAct || !open"
+        @click="submitPhoto"
       >
         📷 Submit Proof Photo (Foto?)
       </button>
