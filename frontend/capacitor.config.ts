@@ -7,6 +7,10 @@ const config: CapacitorConfig = {
   server: {
     cleartext: true,
   },
+  android: {
+    // The app page is served from https://localhost but the PoC backend speaks plain http.
+    allowMixedContent: true,
+  },
 };
 
 export default config;
