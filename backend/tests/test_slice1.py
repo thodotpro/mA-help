@@ -66,7 +66,9 @@ def check_pipeline(client) -> dict:
     record = db.get_quest(quest_id)
     assert record["raw_error"] == ERROR["raw_error"]
     assert record["status"] == "WAITING_FOR_HERO"
-    assert node_transitions(client, quest_id) == ["__start__", "ingest", "classify_and_assign"]
+    assert node_transitions(client, quest_id) == [
+        "__start__", "ingest", "classify_and_assign", "await_hero_action",
+    ]
     return record
 
 

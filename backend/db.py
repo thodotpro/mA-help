@@ -182,6 +182,11 @@ def assign_quest(quest_id: str, fields: dict) -> None:
         )
 
 
+def set_quest_status(quest_id: str, status: str) -> None:
+    with connect() as conn:
+        conn.execute("UPDATE quests SET status = ? WHERE id = ?", (status, quest_id))
+
+
 def get_quest(quest_id: str) -> dict | None:
     with connect() as conn:
         row = conn.execute("SELECT * FROM quests WHERE id = ?", (quest_id,)).fetchone()
