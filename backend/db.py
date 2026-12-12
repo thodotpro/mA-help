@@ -210,6 +210,27 @@ def get_messages(quest_id: str) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+def add_message(quest_id: str, sender: str, body: str) -> None:
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO quest_messages (quest_id, sender, body) VALUES (?, ?, ?)",
+            (quest_id, sender, body),
+        )
+
+
+def relevant_knowledge(category: str | None, location_hint: str | None) -> list[dict]:
+    """Rows of the quest's category, plus rows whose place is named in the location hint.
+
+    Without a known category (GENERAL) everything is returned; the table is small.
+    """
+    with connect() as conn:
+        rows = [dict(r) for r in conn.execute("SELECT * FROM site_knowledge ORDER BY id")]
+    if category in (None, "GENERAL"):
+        return rows
+    hint = (location_hint or "").lower()
+    return [r for r in rows if r["category"] == category or r["location_key"].lower() in hint]
+
+
 def set_quest_status(quest_id: str, status: str) -> None:
     with connect() as conn:
         conn.execute("UPDATE quests SET status = ? WHERE id = ?", (status, quest_id))

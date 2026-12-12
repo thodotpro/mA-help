@@ -138,6 +138,27 @@ def claim_quest(quest_id: str, request: Request, x_hero_id: HeroId = None):
     return db.get_quest(quest_id)
 
 
+class ChatMessage(BaseModel):
+    message: str = Field(min_length=1, max_length=1000)
+
+
+@app.post("/v1/quests/{quest_id}/chat")
+def chat(quest_id: str, body: ChatMessage, request: Request, x_hero_id: HeroId = None):
+    if not x_hero_id:
+        raise HTTPException(400, "X-Hero-Id header required")
+    quest = db.get_quest(quest_id)
+    if quest is None:
+        raise HTTPException(404, "Quest not found")
+    if quest["assigned_hero_id"] != x_hero_id:
+        raise HTTPException(403, "Quest is assigned to another hero")
+    graph = request.app.state.graph
+    config = {"configurable": {"thread_id": quest_id}}
+    if graph.get_state(config).next != ("await_hero_action",):
+        raise HTTPException(409, f"Quest cannot be discussed in status {quest['status']}")
+    graph.invoke(Command(resume={"type": "question", "text": body.message}), config)
+    return {"messages": db.get_messages(quest_id)}
+
+
 # ---------------------------------------------------------------------------
 # Heroes & demo utilities
 # ---------------------------------------------------------------------------
