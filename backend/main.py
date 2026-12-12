@@ -1,7 +1,6 @@
 """mAIhelp – FastAPI backend entry point."""
 
 import logging
-import os
 import sqlite3
 import uuid
 from contextlib import asynccontextmanager
@@ -12,9 +11,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 import db
+from classify import OLLAMA_BASE_URL
 from graph import build_graph, initial_state
-
-OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://ollama:11434")
 
 logger = logging.getLogger("uvicorn.error")
 
