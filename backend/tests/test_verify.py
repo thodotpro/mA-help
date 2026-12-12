@@ -18,10 +18,22 @@ PASS = {"observed_details": "Breaker in ON position.", "passed": True, "princess
 FAIL = {"observed_details": "A blank sheet.", "passed": False, "princess_reply": "That paper is blank!"}
 
 
-def photo(width=2000) -> str:
+def photo(width=2000, blank=False) -> str:
+    """A JPEG; unless blank it has structure (a flat picture is turned away before the model)."""
+    image = Image.new("RGB", (width, width // 2), "white")
+    if not blank:
+        image = Image.effect_noise(image.size, 80).convert("RGB")
     buffer = io.BytesIO()
-    Image.new("RGB", (width, width // 2), "white").save(buffer, format="JPEG")
+    image.save(buffer, format="JPEG")
     return base64.b64encode(buffer.getvalue()).decode()
+
+
+def verdict_replies(verdict: dict) -> list[str]:
+    """What the model says for one photo: first a description, then the judgement."""
+    return [
+        verdict["observed_details"],
+        json.dumps({"passed": verdict["passed"], "princess_reply": verdict["princess_reply"]}),
+    ]
 
 
 @pytest.fixture
@@ -32,7 +44,8 @@ def client():
 
 
 def start(client, monkeypatch, *verdicts, **extra) -> tuple[str, list]:
-    calls = fake_ollama(monkeypatch, json.dumps(ANSWER), *[json.dumps(v) for v in verdicts])
+    replies = [r for v in verdicts for r in verdict_replies(v)]
+    calls = fake_ollama(monkeypatch, json.dumps(ANSWER), *replies)
     quest_id = client.post("/v1/quests", json={**ERROR, **extra}).json()["quest_id"]
     return quest_id, calls
 
@@ -51,11 +64,21 @@ def test_good_photo_resolves_the_quest(client, monkeypatch):
     assert (result["verified"], result["status"], result["princess_reply"]) == (True, "RESOLVED", "My hero!")
     assert db.get_quest(quest_id)["status"] == "RESOLVED"
 
-    # The model got the criteria and a downscaled copy of the image.
-    request = calls[-1]
-    assert ANSWER["verification_criteria"] in request["prompt"]
-    sent = Image.open(io.BytesIO(base64.b64decode(request["images"][0])))
-    assert sent.width == verify.VISION_MAX_WIDTH
+    # Step 1 gets a downscaled image but not the task; step 2 gets the task and the description.
+    describe, judge = calls[-2], calls[-1]
+    assert ANSWER["verification_criteria"] not in describe["prompt"]
+    assert Image.open(io.BytesIO(base64.b64decode(describe["images"][0]))).width == verify.VISION_MAX_WIDTH
+    assert "images" not in judge
+    assert ANSWER["verification_criteria"] in judge["prompt"] and PASS["observed_details"] in judge["prompt"]
+
+
+def test_blank_photo_is_rejected_without_the_model(client, monkeypatch):
+    quest_id, calls = start(client, monkeypatch)
+    before = len(calls)
+    result = submit(client, quest_id, photo(blank=True)).json()
+    assert (result["verified"], result["status"]) == (False, "NEEDS_RETRY")
+    assert result["princess_reply"] == verify.BLANK.princess_reply
+    assert len(calls) == before  # no model call
 
 
 def test_bad_photo_asks_for_a_retry_then_accepts_the_next(client, monkeypatch):
@@ -78,7 +101,6 @@ def test_bad_photo_asks_for_a_retry_then_accepts_the_next(client, monkeypatch):
 
 def test_unreadable_answers_never_pass(client, monkeypatch):
     quest_id, calls = start(client, monkeypatch)
-    calls.clear()
     fake_ollama(monkeypatch, "not json")
     result = submit(client, quest_id).json()
     assert (result["verified"], result["status"]) == (False, "NEEDS_RETRY")

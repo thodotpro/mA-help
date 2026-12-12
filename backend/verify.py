@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 import httpx
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageOps, ImageStat, UnidentifiedImageError
 from pydantic import BaseModel, Field, ValidationError
 
 from classify import OLLAMA_BASE_URL, OLLAMA_MODEL, OLLAMA_TIMEOUT, MAX_ATTEMPTS
@@ -27,25 +27,49 @@ class Verdict(BaseModel):
     princess_reply: str = Field(max_length=200)
 
 
-PROMPT = """You check proof photos for an AI Princess whose system is blocked by a physical problem.
-A human hero took the photo to show the problem is fixed. Judge ONLY what you can see.
+class Judgement(BaseModel):
+    """What the text-only judge returns; combined with the description into a Verdict."""
+
+    passed: bool
+    princess_reply: str = Field(max_length=200)
+
+
+# Step 1 sees only the image. When the model also knew what the photo should show, it
+# "saw" it in blank, black and noise images and approved everything.
+DESCRIBE_PROMPT = """Describe in one or two short sentences what is visible in this photo.
+Name the main objects, any readable text or handwriting, and their state.
+If the image is blank, uniformly colored, very dark or blurry, or has no clear subject, say exactly that.
+Do not guess and do not mention anything you cannot see."""
+
+# Step 2 is text only: it compares that description with what was required.
+JUDGE_PROMPT = """You check proof photos for an AI Princess whose system is blocked by a physical problem.
+A human hero took a photo to show the problem is fixed. You cannot see the photo, but
+someone described it without knowing the task.
 
 Problem: {raw_error}
 The photo must show: {criteria}
+Description of the photo: {description}
 
 Rules:
-- passed is true only if the photo clearly shows what is required above.
-- A blank, dark, blurry or unrelated image, or one that shows the problem still present, fails.
-- Do not ask for perfection: if the photo plausibly shows what is required, it passes.
-- observed_details: what you actually see, at most 120 characters.
-- princess_reply: one or two short sentences in the voice of a playful AI princess. If it
-  failed, say specifically what is missing or wrong. If it passed, thank the hero.
+- passed is true if the description plausibly matches what is required. Do not insist on
+  exact wording or perfect quality: for example "handwriting in ink on paper" matches a
+  required hand-written signature on a document.
+- A description of a blank, dark, blurry or unrelated image, or one that shows the problem
+  still present, means passed is false.
+- princess_reply: one or two short sentences in the voice of a playful AI princess. Speak as
+  if you saw the photo yourself and never mention a "description". If it failed, say
+  specifically what is missing or wrong. If it passed, thank the hero.
   Write it in the same language as the Problem text.
 
-Reply with exactly one flat JSON object with these keys, in this order, and nothing else.
-First describe what you see, then decide:
-{{"observed_details": "<text>", "passed": <true|false>, "princess_reply": "<text>"}}
+Reply with exactly one flat JSON object with these keys and nothing else:
+{{"passed": <true|false>, "princess_reply": "<text>"}}
 """
+
+BLANK = Verdict(
+    passed=False,
+    observed_details="The photo is blank or a single flat color.",
+    princess_reply="Oh dear, that photo is completely blank! Show me the real thing, brave hero.",
+)
 
 UNREADABLE = Verdict(
     passed=False,
@@ -54,42 +78,71 @@ UNREADABLE = Verdict(
 )
 
 
-def encode_photo(photo_path: str) -> str:
-    """Base64 JPEG for the model: upright and no wider than VISION_MAX_WIDTH."""
+BLANK_STDDEV = 4.0  # grey-level spread below this means a flat, empty picture
+
+
+def prepare_photo(photo_path: str) -> tuple[str, bool]:
+    """Base64 JPEG for the model (upright, at most VISION_MAX_WIDTH wide) and a blank flag."""
     data = Path(photo_path).read_bytes()
     try:
         with Image.open(io.BytesIO(data)) as source:
             image = ImageOps.exif_transpose(source).convert("RGB")
     except (UnidentifiedImageError, OSError):
-        return base64.b64encode(data).decode()  # let the model decide
+        return base64.b64encode(data).decode(), False  # let the model decide
+    blank = ImageStat.Stat(image.convert("L")).stddev[0] < BLANK_STDDEV
     if image.width > VISION_MAX_WIDTH:
         image = image.resize((VISION_MAX_WIDTH, round(image.height * VISION_MAX_WIDTH / image.width)))
     buffer = io.BytesIO()
     image.save(buffer, format="JPEG", quality=85)
-    return base64.b64encode(buffer.getvalue()).decode()
+    return base64.b64encode(buffer.getvalue()).decode(), blank
 
 
-def check_photo(raw_error: str, criteria: str, photo_path: str) -> Verdict:
-    """Ask the vision model; if it never gives a valid answer the photo does not count."""
-    image = encode_photo(photo_path)
-    payload = {
+def ask(prompt: str, images: list[str] | None = None, as_json: bool = False) -> str:
+    """One Ollama call with a few attempts; returns the raw answer text."""
+    payload: dict = {
         "model": OLLAMA_MODEL,
-        "prompt": PROMPT.format(raw_error=raw_error, criteria=criteria),
-        "images": [image],
-        "format": "json",
+        "prompt": prompt,
         "stream": False,
         "think": False,
         "options": {"temperature": 0.1, "num_predict": 300},
     }
+    if images:
+        payload["images"] = images
+    if as_json:
+        payload["format"] = "json"
+    response = httpx.post(f"{OLLAMA_BASE_URL}/api/generate", json=payload, timeout=OLLAMA_TIMEOUT)
+    response.raise_for_status()
+    return response.json()["response"].strip()
+
+
+def check_photo(raw_error: str, criteria: str, photo_path: str) -> Verdict:
+    """Judge the photo in two steps; if the model never answers properly it does not pass."""
+    image, blank = prepare_photo(photo_path)
+    if blank:
+        return BLANK
+
+    description = ""
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        try:
+            description = ask(DESCRIBE_PROMPT, images=[image])[:300]
+            if description:
+                break
+        except (httpx.HTTPError, ValueError, KeyError) as exc:
+            logger.warning("Photo description attempt %d failed: %s", attempt, exc)
+    if not description:
+        return UNREADABLE
+
+    prompt = JUDGE_PROMPT.format(raw_error=raw_error, criteria=criteria, description=description)
     for attempt in range(1, MAX_ATTEMPTS + 1):
         answer = ""
         try:
-            response = httpx.post(
-                f"{OLLAMA_BASE_URL}/api/generate", json=payload, timeout=OLLAMA_TIMEOUT
+            answer = ask(prompt, as_json=True)
+            judged = Judgement.model_validate_json(answer)
+            return Verdict(
+                passed=judged.passed,
+                observed_details=description[:160],
+                princess_reply=judged.princess_reply,
             )
-            response.raise_for_status()
-            answer = response.json()["response"]
-            return Verdict.model_validate_json(answer)
         except (httpx.HTTPError, ValidationError, ValueError, KeyError) as exc:
             logger.warning("Verification attempt %d failed: %s | answer: %.200s", attempt, exc, answer)
     return UNREADABLE

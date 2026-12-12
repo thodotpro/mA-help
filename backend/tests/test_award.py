@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 import db
 import main
 from test_slice1 import ANSWER, ERROR, fake_ollama
-from test_verify import FAIL, PASS, submit
+from test_verify import FAIL, PASS, submit, verdict_replies
 
 
 @pytest.fixture
@@ -19,7 +19,7 @@ def client():
 
 
 def solve(client, monkeypatch, *verdicts) -> tuple[str, dict]:
-    fake_ollama(monkeypatch, json.dumps(ANSWER), *[json.dumps(v) for v in verdicts])
+    fake_ollama(monkeypatch, json.dumps(ANSWER), *[r for v in verdicts for r in verdict_replies(v)])
     quest_id = client.post("/v1/quests", json=ERROR).json()["quest_id"]
     return quest_id, submit(client, quest_id).json()
 
