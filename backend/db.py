@@ -85,6 +85,7 @@ MIGRATIONS = [
     ("heroes", "role", "TEXT NOT NULL DEFAULT 'hero'"),
     ("heroes", "avatar", "TEXT NOT NULL DEFAULT ''"),
     ("heroes", "nickname", "TEXT"),
+    ("quests", "escalation_reason", "TEXT"),
     ("site_knowledge", "is_active", "INTEGER NOT NULL DEFAULT 1"),
 ]
 
@@ -350,6 +351,7 @@ def assign_quest(quest_id: str, fields: dict) -> None:
             "assigned_hero_id = :assigned_hero_id, quest_title = :quest_title, "
             "princess_message = :princess_message, "
             "verification_criteria = :verification_criteria, "
+            "escalation_reason = :escalation_reason, "
             "bounty_points = :bounty_points, status = :status WHERE id = :id",
             {**fields, "id": quest_id},
         )
@@ -453,6 +455,15 @@ def relevant_knowledge(category: str | None, location_hint: str | None) -> list[
 def set_quest_status(quest_id: str, status: str) -> None:
     with connect() as conn:
         conn.execute("UPDATE quests SET status = ? WHERE id = ?", (status, quest_id))
+
+
+def set_assignment(quest_id: str, hero_id: str) -> None:
+    with connect() as conn:
+        conn.execute(
+            "UPDATE quests SET assigned_hero_id = ?, status = 'WAITING_FOR_HERO', "
+            "escalation_reason = NULL WHERE id = ?",
+            (hero_id, quest_id),
+        )
 
 
 def count_open_quests(hero_id: str) -> int:

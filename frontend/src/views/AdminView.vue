@@ -3,6 +3,7 @@ import UserAvatar from '@/components/UserAvatar.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import {
+  assignQuest,
   createDemoQuest,
   fetchConfig,
   createEmployee,
@@ -25,7 +26,7 @@ import {
   type Skill,
 } from '@/api'
 import AppHeader from '@/components/AppHeader.vue'
-import { statusLabel } from '@/quest'
+import { priority, statusLabel } from '@/quest'
 import { useBoardStore } from '@/stores/board'
 
 type Tab = 'quests' | 'people' | 'knowledge' | 'points' | 'audit'
@@ -99,6 +100,24 @@ function open(next: Tab) {
 }
 
 // --- quests
+const SKILL_BY_CATEGORY: Record<string, Skill> = {
+  ELECTRICAL: 'electrician',
+  NETWORK: 'network_ops',
+  SIGNATURE: 'authorized_signer',
+  GENERAL: 'general',
+}
+/** Quests nobody could take: no qualified person is free, or the AI was unsure. */
+const escalated = computed(() =>
+  board.quests.filter((q) => q.status === 'ESCALATED').sort((a, b) => b.bounty_points - a.bounty_points),
+)
+const skillLabel = (q: { error_category: string | null }) =>
+  SKILLS.find((s) => s.id === SKILL_BY_CATEGORY[q.error_category ?? 'GENERAL'])?.label ?? 'General'
+/** Only people with the required skill may be picked; admins never take quests. */
+const qualified = (q: { error_category: string | null }) =>
+  people.value.filter((p) => p.role !== 'admin' && p.skills.includes(SKILL_BY_CATEGORY[q.error_category ?? 'GENERAL']!))
+const pick = reactive<Record<string, string>>({})
+const assign = (questId: string) =>
+  run(async () => { await assignQuest(questId, pick[questId]!); await loadTab() }, `Quest assigned to ${nameOf(pick[questId] ?? null)}.`)
 const counts = computed(() => ({
   open: board.quests.filter((q) => q.status !== 'RESOLVED').length,
   done: board.quests.filter((q) => q.status === 'RESOLVED').length,
@@ -149,8 +168,8 @@ const setMode = (next: LeaderboardMode) =>
   run(async () => { await saveSettings(next); mode.value = next }, 'Ranking setting saved.')
 
 const poll = setInterval(() => { if (tab.value === 'quests') void loadTab() }, 5000)
-onMounted(() => { void board.start(); void loadTab() })
-onBeforeUnmount(() => { clearInterval(poll); board.stop() })
+onMounted(() => { void loadTab() })
+onBeforeUnmount(() => clearInterval(poll))
 </script>
 
 <template>
@@ -165,13 +184,34 @@ onBeforeUnmount(() => { clearInterval(poll); board.stop() })
         :aria-pressed="tab === t.id"
         @click="open(t.id)"
       >
-        {{ t.label }}
+        {{ t.label }}<span v-if="t.id === 'quests' && escalated.length" class="ml-1 rounded-full bg-danger px-2 py-0.5 text-xs font-bold text-white">{{ escalated.length }}</span>
       </button>
     </nav>
     <p v-if="notice" class="rounded-xl bg-ok-tint px-4 py-3 text-sm text-ok" role="status">{{ notice }}</p>
 
     <!-- Quests -->
     <template v-if="tab === 'quests'">
+      <section v-if="escalated.length" class="space-y-3" aria-label="Needs your attention">
+        <h2 class="font-bold text-danger">Needs your attention</h2>
+        <article v-for="q in escalated" :key="q.id" class="card overflow-hidden">
+          <p class="flex justify-between px-4 py-2 text-sm font-bold" :class="priority(q).band">
+            <span>{{ priority(q).label }}</span><span>{{ skillLabel(q) }}</span>
+          </p>
+          <div class="space-y-2 p-4">
+            <p class="font-bold">{{ q.quest_title ?? q.raw_error }}</p>
+            <p class="text-sm text-muted">{{ q.location_hint ?? q.source_system }} · {{ q.source_system }}</p>
+            <p class="text-sm">{{ q.escalation_reason }}</p>
+            <div class="flex flex-wrap items-center gap-2">
+              <select :value="pick[q.id] ?? ''" @change="pick[q.id] = ($event.target as HTMLSelectElement).value" class="min-h-12 min-w-0 flex-1 rounded-lg border border-line bg-surface px-2" :aria-label="`Assign ${q.quest_title ?? 'quest'} to`">
+                <option value="" disabled>Choose a person with {{ skillLabel(q) }}</option>
+                <option v-for="p in qualified(q)" :key="p.id" :value="p.id">{{ nameOf(p.id) }}{{ p.is_available ? '' : ' (off duty)' }}</option>
+              </select>
+              <button class="btn btn-primary !w-auto" :disabled="busy || !pick[q.id]" @click="assign(q.id)">Assign</button>
+            </div>
+            <p v-if="!qualified(q).length" class="text-sm text-danger">Nobody has this skill yet. Add it under People &amp; skills.</p>
+          </div>
+        </article>
+      </section>
       <section v-if="demoMode" class="card space-y-3 p-4">
         <h2 class="font-bold">Demo simulator: connected system</h2>
         <p class="text-sm text-muted">

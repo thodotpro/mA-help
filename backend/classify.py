@@ -101,16 +101,32 @@ def classify(source_system: str, raw_error: str, location_hint: str) -> Classifi
     return FALLBACK
 
 
-def select_hero(required_skill: str, confidence: float, heroes: list[dict]) -> str | None:
-    """Pick the available hero with the fewest active quests.
+MIN_CONFIDENCE = 0.6
+SKILL_BY_CATEGORY = {
+    "ELECTRICAL": "electrician",
+    "NETWORK": "network_ops",
+    "SIGNATURE": "authorized_signer",
+    "GENERAL": "general",
+}
 
-    Low confidence or a missing specialist falls back to the generalists.
+
+def select_hero(required_skill: str, confidence: float, heroes: list[dict]) -> str | None:
+    """Pick the available person with the required skill and the fewest active quests.
+
+    There is deliberately no fallback to people without the skill: electrics, network and
+    above all signatures need the right person. If nobody qualifies, or the AI is unsure what
+    the problem is, None is returned and the quest is escalated to an admin.
     """
-    available = [h for h in heroes if h["is_available"]]
-    skill = "general" if confidence < 0.6 else required_skill
-    candidates = [h for h in available if skill in h["skills"]] or [
-        h for h in available if "general" in h["skills"]
-    ]
+    if confidence < MIN_CONFIDENCE:
+        return None
+    candidates = [h for h in heroes if h["is_available"] and required_skill in h["skills"]]
     if not candidates:
         return None
     return min(candidates, key=lambda h: (h["active_quests"], h["id"]))["id"]
+
+
+def escalation_reason(required_skill: str, confidence: float) -> str:
+    """Why select_hero found nobody, in words an admin can act on."""
+    if confidence < MIN_CONFIDENCE:
+        return "The AI is not sure what the problem is. Please check it and pick the right person."
+    return f"Nobody with the skill '{required_skill}' is available right now."
