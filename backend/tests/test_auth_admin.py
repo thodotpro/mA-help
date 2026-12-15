@@ -139,3 +139,70 @@ def test_profile_picture_must_be_a_jpeg(client):
     assert client.patch("/v1/me", json={"avatar": "data:text/html;base64,AAAA"}, headers=h).status_code == 422
     assert client.patch("/v1/me", json={"avatar": "javascript:alert(1)"}, headers=h).status_code == 422
     assert client.patch("/v1/me", json={"avatar": ""}, headers=h).json()["avatar"] == ""
+
+
+SIGNATURE = {
+    "error_category": "SIGNATURE",
+    "required_skill": "authorized_signer",
+    "bounty_points": 75,
+    "quest_title": "The Unsigned Decree",
+    "princess_message": "Hero, an invoice waits for a signature!",
+    "verification_criteria": "The invoice carries a handwritten signature.",
+    "confidence": 0.9,
+}
+
+
+def make_signature_quest(client, monkeypatch, confidence=0.9) -> str:
+    from tests.test_slice1 import ERROR, fake_ollama
+
+    fake_ollama(monkeypatch, json.dumps({**SIGNATURE, "confidence": confidence}))
+    return client.post("/v1/quests", json=ERROR).json()["quest_id"]
+
+
+def test_signature_without_available_signer_goes_to_admin_not_to_others(client, monkeypatch):
+    client.patch("/v1/me", json={"is_available": False}, headers=login(client, "hero_marcus"))
+    quest_id = make_signature_quest(client, monkeypatch)
+    admin = login(client, "admin_dana")
+    quest = client.get(f"/v1/quests/{quest_id}", headers=admin).json()
+    assert quest["status"] == "ESCALATED" and quest["assigned_hero_id"] is None
+    assert "authorized_signer" in quest["escalation_reason"]
+    # Nobody else sees it or can act on it.
+    for who in ("hero_alex", "hero_elena"):
+        assert client.get(f"/v1/quests/{quest_id}", headers=login(client, who)).status_code == 403
+        assert client.post(f"/v1/quests/{quest_id}/claim", headers=login(client, who)).status_code == 403
+    actions = [a["action"] for a in client.get("/v1/admin/audit", headers=admin).json()]
+    assert "quest_escalated" in actions
+
+
+def test_escalated_signature_is_routed_when_the_signer_returns(client, monkeypatch):
+    marcus = login(client, "hero_marcus")
+    client.patch("/v1/me", json={"is_available": False}, headers=marcus)
+    quest_id = make_signature_quest(client, monkeypatch)
+    client.patch("/v1/me", json={"is_available": True}, headers=marcus)
+    quest = client.get(f"/v1/quests/{quest_id}", headers=marcus).json()
+    assert quest["assigned_hero_id"] == "hero_marcus" and quest["status"] == "WAITING_FOR_HERO"
+    # The paused workflow knows the new owner, so accepting the quest works.
+    assert client.post(f"/v1/quests/{quest_id}/claim", headers=marcus).json()["status"] == "IN_PROGRESS"
+    state = client.app.state.graph.get_state({"configurable": {"thread_id": quest_id}}).values
+    assert state["assigned_hero_id"] == "hero_marcus"
+
+
+def test_admin_can_only_assign_a_qualified_person(client, monkeypatch):
+    client.patch("/v1/me", json={"is_available": False}, headers=login(client, "hero_marcus"))
+    quest_id = make_signature_quest(client, monkeypatch)
+    admin = login(client, "admin_dana")
+    url = f"/v1/admin/quests/{quest_id}/assign"
+    assert client.post(url, json={"hero_id": "hero_alex"}, headers=admin).status_code == 422
+    assert client.post(url, json={"hero_id": "admin_dana"}, headers=admin).status_code == 422
+    assert client.post(url, json={"hero_id": "hero_marcus"}, headers=login(client, "hero_alex")).status_code == 403
+    assigned = client.post(url, json={"hero_id": "hero_marcus"}, headers=admin).json()
+    assert assigned["assigned_hero_id"] == "hero_marcus" and assigned["status"] == "WAITING_FOR_HERO"
+
+
+def test_unsure_classification_waits_for_an_admin(client, monkeypatch):
+    quest_id = make_signature_quest(client, monkeypatch, confidence=0.3)
+    quest = client.get(f"/v1/quests/{quest_id}", headers=login(client, "admin_dana")).json()
+    assert quest["status"] == "ESCALATED" and "not sure" in quest["escalation_reason"]
+    # A person becoming available does not skip the human decision.
+    client.patch("/v1/me", json={"is_available": True}, headers=login(client, "hero_marcus"))
+    assert client.get(f"/v1/quests/{quest_id}", headers=login(client, "admin_dana")).json()["status"] == "ESCALATED"

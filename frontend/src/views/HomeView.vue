@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted } from 'vue'
+import { computed } from 'vue'
 import AppHeader from '@/components/AppHeader.vue'
 import QuestCard from '@/components/QuestCard.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -17,8 +17,6 @@ const open = computed(() => {
 })
 const done = computed(() => board.quests.filter((q) => q.status === 'RESOLVED'))
 
-onMounted(() => void board.start())
-onBeforeUnmount(() => board.stop())
 </script>
 
 <template>
