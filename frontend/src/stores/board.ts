@@ -1,6 +1,7 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
 import { fetchQuests, type Quest } from '@/api'
+import { notifyPhone } from '@/notify'
 import { playChime } from '@/sound'
 import { useAuthStore } from '@/stores/auth'
 
@@ -32,6 +33,8 @@ export const useBoardStore = defineStore('board', () => {
       },
     ]
     setTimeout(() => dismiss(quest.id), 12000)
+    const added = alerts.value[alerts.value.length - 1]!
+    void notifyPhone(quest.id, added.title, added.text, quest.id)
   }
 
   let timer: ReturnType<typeof setInterval> | undefined

@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { claimQuest, fetchQuest, sendChat, sendPhoto, type Message, type QuestDetail } from '@/api'
 import AppIcon from '@/components/AppIcon.vue'
-import CameraRationale from '@/components/CameraRationale.vue'
+import PermissionRationale from '@/components/PermissionRationale.vue'
 import PhotoReview from '@/components/PhotoReview.vue'
 import ThemeToggle from '@/components/ThemeToggle.vue'
 import VictoryModal from '@/components/VictoryModal.vue'
@@ -189,7 +189,13 @@ onMounted(load)
       :points="victory.points"
       @close="router.push('/')"
     />
-    <CameraRationale v-if="askingCamera" @ok="confirmRationale" @cancel="askingCamera = false" />
+    <PermissionRationale
+      v-if="askingCamera"
+      title="Why we need the camera"
+      text="mAIhelp uses the camera only to take the proof photo for this quest. You see the photo and confirm it before anything is sent. Nothing is recorded in the background."
+      @ok="confirmRationale"
+      @cancel="askingCamera = false"
+    />
     <PhotoReview
       v-if="preview"
       :image="preview"
