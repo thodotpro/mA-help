@@ -2,42 +2,40 @@
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import type { Quest } from '@/api'
+import { priority, statusLabel } from '@/quest'
 
-const props = defineProps<{ quest: Quest }>()
+const props = defineProps<{ quest: Quest; featured?: boolean }>()
 
-const urgency = computed(() => {
-  const points = props.quest.bounty_points
-  if (points >= 150) return { label: 'Urgent', classes: 'bg-red-600 text-white' }
-  if (points >= 75) return { label: 'High', classes: 'bg-orange-500 text-slate-900' }
-  return { label: 'Normal', classes: 'bg-sky-600 text-white' }
-})
-
+const level = computed(() => priority(props.quest))
 const resolved = computed(() => props.quest.status === 'RESOLVED')
+const link = computed(() => ({ name: 'quest', params: { id: props.quest.id } }))
 </script>
 
 <template>
-  <RouterLink
-    :to="{ name: 'quest', params: { id: quest.id } }"
-    class="block overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-lg active:border-amber-400"
-    :class="{ 'opacity-60': resolved }"
-  >
-    <div
-      class="flex items-center justify-between px-3 py-1 text-xs font-bold uppercase tracking-wide"
-      :class="resolved ? 'bg-emerald-700 text-white' : urgency.classes"
-    >
-      <span>{{ resolved ? 'Resolved' : urgency.label }}</span>
-      <span>+{{ quest.bounty_points }} pts</span>
-    </div>
-    <div class="space-y-2 p-3">
-      <h2 class="text-base font-bold text-amber-300">{{ quest.quest_title ?? quest.raw_error }}</h2>
-      <p v-if="quest.location_hint" class="text-xs text-slate-400">📍 {{ quest.location_hint }}</p>
-      <p
-        v-if="quest.princess_message"
-        class="rounded-lg bg-slate-800 p-2 text-sm italic text-slate-200"
-      >
-        👸 “{{ quest.princess_message }}”
+  <!-- The next quest: big enough to read while walking. -->
+  <RouterLink v-if="featured" :to="link" class="card block overflow-hidden">
+    <p class="flex justify-between gap-3 px-4 py-2 text-sm font-bold" :class="level.band">
+      <span>{{ level.label }}</span>
+      <span class="tabular-nums">+{{ quest.bounty_points }} pts</span>
+    </p>
+    <div class="p-4">
+      <p class="text-2xl font-bold leading-tight">{{ quest.location_hint ?? quest.source_system }}</p>
+      <h3 class="mt-1 text-base">{{ quest.quest_title ?? quest.raw_error }}</h3>
+      <p v-if="quest.princess_message" class="mt-2 line-clamp-2 text-sm text-muted">
+        AI Princess: “{{ quest.princess_message }}”
       </p>
-      <p class="text-[11px] uppercase tracking-wide text-slate-500">{{ quest.status.replace(/_/g, ' ') }}</p>
+      <p class="mt-3 text-sm text-muted">{{ statusLabel(quest.status) }}</p>
+      <span class="btn btn-primary mt-3">Open quest</span>
     </div>
+  </RouterLink>
+
+  <RouterLink v-else :to="link" class="flex items-center gap-3 px-4 py-3 active:bg-page">
+    <span class="h-2.5 w-2.5 shrink-0 rounded-full" :class="resolved ? 'bg-ok' : level.dot" />
+    <span class="min-w-0 flex-1">
+      <span class="block font-bold leading-snug">{{ quest.location_hint ?? quest.source_system }}</span>
+      <span class="block truncate text-sm text-muted">{{ quest.quest_title ?? quest.raw_error }}</span>
+      <span v-if="!resolved" class="block text-xs text-muted">{{ level.label }} · {{ statusLabel(quest.status) }}</span>
+    </span>
+    <span class="text-sm font-medium tabular-nums">+{{ quest.bounty_points }}</span>
   </RouterLink>
 </template>

@@ -3,7 +3,7 @@ import { RouterView } from 'vue-router'
 </script>
 
 <template>
-  <div class="min-h-screen bg-slate-950 text-slate-100">
+  <div class="min-h-dvh bg-page font-sans text-ink antialiased">
     <RouterView />
   </div>
 </template>

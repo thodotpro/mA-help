@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { Hero } from '@/api'
+import { shortName } from '@/quest'
 import { playChime } from '@/sound'
 
 const props = defineProps<{ points: number; heroes: Hero[]; heroId: string }>()
@@ -15,10 +16,10 @@ const leaderboard = computed(() =>
 
 onMounted(() => {
   playChime()
-  const duration = 1200
+  const duration = 800
   const start = performance.now()
   const step = (now: number) => {
-    const progress = Math.min(1, (now - start) / duration)
+    const progress = Math.max(0, Math.min(1, (now - start) / duration))
     shown.value = Math.round(props.points * (1 - (1 - progress) ** 3))
     if (progress < 1) frame = requestAnimationFrame(step)
   }
@@ -28,35 +29,29 @@ onBeforeUnmount(() => cancelAnimationFrame(frame))
 </script>
 
 <template>
-  <div class="fixed inset-0 z-20 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true" aria-label="Quest complete">
-    <div class="w-full max-w-sm animate-[pop_0.35s_ease-out] rounded-2xl border border-amber-400 bg-slate-900 p-5 text-center shadow-2xl">
-      <p class="text-4xl" aria-hidden="true">🏆</p>
-      <h2 class="mt-1 text-lg font-bold text-amber-300">Quest complete!</h2>
-      <p class="mt-2 text-4xl font-extrabold text-amber-400" aria-live="polite">+{{ shown }}</p>
-      <p class="text-xs uppercase tracking-wide text-slate-400">Bonuspunkte</p>
+  <div class="fixed inset-0 z-20 flex items-end justify-center bg-black/50" role="dialog" aria-modal="true" aria-label="Quest complete">
+    <div class="max-h-full w-full max-w-md overflow-y-auto rounded-t-2xl bg-page p-5 pb-safe">
+      <div>
+        <h2 class="text-lg font-bold">Quest complete</h2>
+      </div>
+      <p class="mt-3 text-4xl font-bold tabular-nums" aria-live="polite">+{{ shown }}</p>
+      <p class="text-sm text-muted">Bonuspunkte</p>
 
-      <ol class="mt-4 space-y-1 text-left text-sm">
+      <h3 class="mt-5 text-sm font-bold text-muted">Leaderboard</h3>
+      <ol class="mt-1 divide-y divide-line border-y border-line">
         <li
           v-for="(hero, index) in leaderboard"
           :key="hero.id"
-          class="flex items-center justify-between rounded-md px-3 py-1"
-          :class="hero.id === heroId ? 'bg-amber-400 font-bold text-slate-900' : 'bg-slate-800'"
+          class="flex items-center gap-3 py-2.5"
+          :class="{ 'font-bold text-accent': hero.id === heroId }"
         >
-          <span>{{ index + 1 }}. {{ hero.display_name }}</span>
-          <span>{{ hero.total_points }}</span>
+          <span class="w-4 tabular-nums">{{ index + 1 }}</span>
+          <span class="flex-1">{{ shortName(hero) }}<template v-if="hero.id === heroId"> (you)</template></span>
+          <span class="tabular-nums">{{ hero.total_points }}</span>
         </li>
       </ol>
 
-      <button class="mt-5 w-full rounded-md bg-emerald-600 py-3 text-sm font-bold text-white" @click="$emit('close')">
-        Back to the quest board
-      </button>
+      <button class="btn btn-primary mt-5" @click="$emit('close')">Back to quests</button>
     </div>
   </div>
 </template>
-
-<style>
-@keyframes pop {
-  from { transform: scale(0.8); opacity: 0; }
-  to { transform: scale(1); opacity: 1; }
-}
-</style>
