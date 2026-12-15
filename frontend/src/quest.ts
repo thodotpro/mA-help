@@ -8,7 +8,7 @@ export function statusLabel(status: string): string {
     VERIFYING: 'Checking photo',
     NEEDS_RETRY: 'Photo rejected',
     RESOLVED: 'Done',
-    ESCALATED: 'Escalated',
+    ESCALATED: 'Needs an admin',
   }
   return labels[status] ?? status.replace(/_/g, ' ').toLowerCase()
 }

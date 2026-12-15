@@ -71,6 +71,8 @@ The sign-in screen offers demo accounts in place of the company SSO (OpenID Conn
 
 Skills and roles can only be changed by an admin; the RPG class follows from the skills. All admin changes are written to the audit log. Environment variables: `MAIHELP_DEMO_MODE` (default `1`; `0` disables the demo login and makes the demo reset admin-only), `MAIHELP_SYSTEM_API_KEY` (if set, connected systems must send it as `X-API-Key` to `POST /v1/quests`), `MAIHELP_AUTH_SECRET` (token signing key, change it outside the demo).
 
+**Routing rule:** a quest only goes to an available person who has the required skill (for example only authorized signers get signature quests). If nobody qualifies, or the AI is unsure, the quest is *escalated*: admins see it under "Needs your attention", most urgent first, and pick a qualified person. It is also routed automatically when a qualified person becomes available.
+
 ## Live demo trigger
 
 `simulate_incident.py` creates one of the three demo incidents, warms up the model first, and follows the quest in the terminal:

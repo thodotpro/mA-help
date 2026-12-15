@@ -58,14 +58,14 @@ def node_transitions(client, quest_id: str) -> list[str]:
     return [node for snapshot in reversed(history) for node in snapshot.next]
 
 
-def check_pipeline(client) -> dict:
+def check_pipeline(client, status: str = "WAITING_FOR_HERO") -> dict:
     response = client.post("/v1/quests", json=ERROR)
     assert response.status_code == 201
     quest_id = response.json()["quest_id"]
 
     record = db.get_quest(quest_id)
     assert record["raw_error"] == ERROR["raw_error"]
-    assert record["status"] == "WAITING_FOR_HERO"
+    assert record["status"] == status
     assert node_transitions(client, quest_id) == [
         "__start__", "ingest", "classify_and_assign", "await_hero_action",
     ]
@@ -88,9 +88,10 @@ def test_retries_invalid_answer(client, monkeypatch):
 
 def test_falls_back_after_two_retries(client, monkeypatch):
     calls = fake_ollama(monkeypatch, "not json")
-    record = check_pipeline(client)
+    # The AI could not classify: nobody is picked at random, an admin decides.
+    record = check_pipeline(client, status="ESCALATED")
     assert record["error_category"] == "GENERAL"
-    assert record["assigned_hero_id"] is not None
+    assert record["assigned_hero_id"] is None
     assert len(calls) == 3
 
 
@@ -117,9 +118,16 @@ def test_select_hero():
         hero("d", ["electrician"], 0, available=False),
     ]
     assert classify.select_hero("electrician", 0.9, heroes) == "b"
-    assert classify.select_hero("electrician", 0.5, heroes) == "c"
-    assert classify.select_hero("network_ops", 0.9, heroes) == "c"
+    # No fallback to people without the skill: unsure AI or no specialist means escalation.
+    assert classify.select_hero("electrician", 0.5, heroes) is None
+    assert classify.select_hero("network_ops", 0.9, heroes) is None
+    assert classify.select_hero("general", 0.9, heroes) == "c"
     assert classify.select_hero("general", 0.9, []) is None
+    signer = hero("s", ["authorized_signer", "general"], 0)
+    away = hero("s", ["authorized_signer", "general"], 0, available=False)
+    assert classify.select_hero("authorized_signer", 0.9, heroes) is None
+    assert classify.select_hero("authorized_signer", 0.9, heroes + [away]) is None
+    assert classify.select_hero("authorized_signer", 0.9, heroes + [signer]) == "s"
 
 
 def model_available() -> bool:

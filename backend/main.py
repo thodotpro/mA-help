@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 import auth
 import db
 import uploads
-from classify import OLLAMA_BASE_URL
+from classify import OLLAMA_BASE_URL, SKILL_BY_CATEGORY, select_hero
 from graph import build_graph, initial_state
 
 logger = logging.getLogger("uvicorn.error")
@@ -189,6 +189,7 @@ def update_me(body: ProfileUpdate, user: Annotated[dict, Depends(require_user)])
         fields["nickname"] = fields["nickname"].strip() or None
     db.update_user(user["id"], fields)
     if "is_available" in fields:
+        route_waiting_quests()
         db.audit(user["id"], "availability", user["id"], {"is_available": fields["is_available"]})
     return db.get_user(user["id"])
 
@@ -399,12 +400,63 @@ def update_employee(user_id: str, body: EmployeeUpdate, admin: Admin):
         fields["skills"] = sorted(set(fields["skills"]))
         fields["rpg_class"] = db.rpg_class_for(fields["skills"])
     db.update_user(user_id, fields)
+    route_waiting_quests()
     after = db.get_user(user_id)
     db.audit(admin["id"], "employee_updated", user_id, {
         "before": {k: user[k] for k in ("skills", "role", "is_available", "display_name")},
         "after": {k: after[k] for k in ("skills", "role", "is_available", "display_name")},
     })
     return after
+
+
+def qualified_for(quest: dict, person: dict) -> bool:
+    skill = SKILL_BY_CATEGORY.get(quest["error_category"] or "GENERAL", "general")
+    return person["role"] != "admin" and skill in person["skills"]
+
+
+def assign_to(quest: dict, person: dict, actor_id: str, how: str) -> None:
+    """Hand a quest to a qualified person and tell the paused workflow about it."""
+    db.set_assignment(quest["id"], person["id"])
+    request_graph = app.state.graph
+    request_graph.update_state(
+        {"configurable": {"thread_id": quest["id"]}},
+        {"assigned_hero_id": person["id"], "status": "WAITING_FOR_HERO", "escalation_reason": None},
+        as_node="classify_and_assign",
+    )
+    db.audit(actor_id, how, quest["id"], {"from": quest["assigned_hero_id"], "to": person["id"]})
+
+
+def route_waiting_quests() -> None:
+    """Escalated quests go to the right person as soon as one becomes available."""
+    for quest in db.list_quests(status="ESCALATED"):
+        if "not sure" in (quest["escalation_reason"] or ""):
+            continue  # an unsure AI needs a human decision, not just a free person
+        skill = SKILL_BY_CATEGORY.get(quest["error_category"] or "GENERAL", "general")
+        heroes = db.heroes_with_load()
+        picked = select_hero(skill, 1.0, heroes)
+        if picked:
+            assign_to(quest, db.get_user(picked), "system", "quest_auto_assigned")
+
+
+class AssignBody(BaseModel):
+    hero_id: str
+
+
+@app.post("/v1/admin/quests/{quest_id}/assign")
+def assign_quest(quest_id: str, body: AssignBody, admin: Admin):
+    """An admin picks the person for an escalated (or not yet accepted) quest."""
+    quest = db.get_quest(quest_id)
+    if quest is None:
+        raise HTTPException(404, "Quest not found")
+    if quest["status"] not in ("ESCALATED", "WAITING_FOR_HERO"):
+        raise HTTPException(409, f"Quest cannot be reassigned in status {quest['status']}")
+    person = db.get_user(body.hero_id)
+    if person is None:
+        raise HTTPException(404, "Unknown user")
+    if not qualified_for(quest, person):
+        raise HTTPException(422, "This person does not have the skill for this quest")
+    assign_to(quest, person, admin["id"], "quest_assigned")
+    return db.get_quest(quest_id)
 
 
 class EmployeeCreate(BaseModel):

@@ -72,6 +72,7 @@ export interface Quest {
   verification_criteria: string | null
   bounty_points: number
   status: string
+  escalation_reason: string | null
   created_at: string
 }
 
@@ -170,6 +171,8 @@ export const fetchLedger = () => get<LedgerEntry[]>('/v1/admin/ledger')
 export const fetchSettings = () => get<{ leaderboard_mode: LeaderboardMode }>('/v1/admin/settings')
 export const saveSettings = (leaderboard_mode: LeaderboardMode) =>
   request<{ leaderboard_mode: LeaderboardMode }>('PUT', '/v1/admin/settings', { leaderboard_mode })
+export const assignQuest = (questId: string, heroId: string) =>
+  request<Quest>('POST', `/v1/admin/quests/${questId}/assign`, { hero_id: heroId })
 export const createDemoQuest = (fields: {
   source_system: string
   raw_error: string

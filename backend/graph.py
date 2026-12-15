@@ -11,7 +11,7 @@ from langgraph.types import interrupt
 
 import db
 from chat import answer
-from classify import BOUNTY_BY_CATEGORY, classify, select_hero
+from classify import BOUNTY_BY_CATEGORY, classify, escalation_reason, select_hero
 from verify import EXTERNAL_FAILED_REPLY, check_photo, external_check
 
 
@@ -31,6 +31,7 @@ class QuestState(TypedDict):
     verification_criteria: Optional[str]
     bounty_points: int
     routing_confidence: float
+    escalation_reason: Optional[str]
 
     # Interactive loop (chat & photo)
     chat_history: Annotated[list[dict], add_messages]
@@ -68,6 +69,7 @@ def initial_state(
         verification_criteria=None,
         bounty_points=50,
         routing_confidence=0.0,
+        escalation_reason=None,
         chat_history=[],
         pending_action=None,
         latest_photo_path=None,
@@ -92,8 +94,16 @@ def classify_and_assign(state: QuestState) -> dict:
     update["assigned_hero_id"] = select_hero(
         result.required_skill, result.confidence, db.heroes_with_load()
     )
-    update["status"] = "WAITING_FOR_HERO"
+    if update["assigned_hero_id"]:
+        update["status"] = "WAITING_FOR_HERO"
+        update["escalation_reason"] = None
+    else:
+        # Nobody qualified: an admin decides (see /v1/admin/quests/{id}/assign).
+        update["status"] = "ESCALATED"
+        update["escalation_reason"] = escalation_reason(result.required_skill, result.confidence)
     db.assign_quest(state["quest_id"], update)
+    if update["status"] == "ESCALATED":
+        db.audit("system", "quest_escalated", state["quest_id"], {"reason": update["escalation_reason"]})
     return update
 
 
