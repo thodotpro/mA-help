@@ -39,7 +39,7 @@ services:
     volumes:
       - ollama-models:/root/.ollama
     environment:
-      - OLLAMA_KEEP_ALIVE=${OLLAMA_KEEP_ALIVE:-60m}
+      - OLLAMA_KEEP_ALIVE=${OLLAMA_KEEP_ALIVE:--1}  # keep the model loaded; loading takes about 15 s
     restart: unless-stopped
 
 volumes:

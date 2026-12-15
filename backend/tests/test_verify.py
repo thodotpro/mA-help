@@ -45,7 +45,7 @@ def client():
 
 def start(client, monkeypatch, *verdicts, **extra) -> tuple[str, list]:
     replies = [r for v in verdicts for r in verdict_replies(v)]
-    calls = fake_ollama(monkeypatch, json.dumps(ANSWER), *replies)
+    calls = fake_ollama(monkeypatch, json.dumps(ANSWER), json.dumps(ANSWER), *replies)  # route, describe, then photo
     quest_id = client.post("/v1/quests", json={**ERROR, **extra}).json()["quest_id"]
     return quest_id, calls
 

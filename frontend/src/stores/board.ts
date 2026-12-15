@@ -5,7 +5,7 @@ import { notifyPhone } from '@/notify'
 import { playChime } from '@/sound'
 import { useAuthStore } from '@/stores/auth'
 
-const POLL_INTERVAL_MS = 2000
+const POLL_INTERVAL_MS = 1000 // a new quest is routed about a second after it is reported
 
 /** Quests of the signed-in person: a hero's own, or all of them for an admin. */
 export const useBoardStore = defineStore('board', () => {

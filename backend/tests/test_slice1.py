@@ -67,7 +67,7 @@ def check_pipeline(client, status: str = "WAITING_FOR_HERO") -> dict:
     assert record["raw_error"] == ERROR["raw_error"]
     assert record["status"] == status
     assert node_transitions(client, quest_id) == [
-        "__start__", "ingest", "classify_and_assign", "await_hero_action",
+        "__start__", "ingest", "classify_and_assign", "describe_quest", "await_hero_action",
     ]
     return record
 
@@ -83,7 +83,7 @@ def test_pipeline(client, monkeypatch):
 def test_retries_invalid_answer(client, monkeypatch):
     calls = fake_ollama(monkeypatch, "not json", "{}", json.dumps(ANSWER))
     assert check_pipeline(client)["assigned_hero_id"] == "hero_alex"
-    assert len(calls) == 3
+    assert len(calls) == 4  # three tries to route, one to describe
 
 
 def test_falls_back_after_two_retries(client, monkeypatch):
@@ -92,7 +92,7 @@ def test_falls_back_after_two_retries(client, monkeypatch):
     record = check_pipeline(client, status="ESCALATED")
     assert record["error_category"] == "GENERAL"
     assert record["assigned_hero_id"] is None
-    assert len(calls) == 3
+    assert len(calls) == 6  # three tries to route, three to describe
 
 
 @pytest.mark.parametrize(
@@ -143,3 +143,27 @@ def test_live_model(client):
     record = check_pipeline(client)
     assert record["error_category"] == "ELECTRICAL"
     assert record["assigned_hero_id"] == "hero_alex"
+
+
+def test_quest_is_routed_before_it_is_described(client, monkeypatch):
+    """The slow wording step must not delay the moment a person sees the quest (issue 34)."""
+    seen = {}
+    calls = []
+
+    def post(url, **kwargs):
+        calls.append(kwargs["json"]["prompt"])
+        if len(calls) == 2:  # the describe call: the quest is already on the board
+            quest = db.list_quests()[0]
+            seen.update(quest)
+            seen["prepared"] = main.is_prepared(client.app.state.graph, quest["id"])
+        reply = json.dumps(ANSWER)
+        return httpx.Response(200, json={"response": reply}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(classify.httpx, "post", post)
+    quest_id = client.post("/v1/quests", json=ERROR).json()["quest_id"]
+    assert seen["id"] == quest_id
+    assert seen["assigned_hero_id"] == "hero_alex" and seen["status"] == "WAITING_FOR_HERO"
+    assert seen["quest_title"] is None and seen["prepared"] is False  # text still missing, not acceptable yet
+    final = db.get_quest(quest_id)
+    assert final["quest_title"] == ANSWER["quest_title"]
+    assert "Fault:" in calls[0] and "Location" not in calls[0]  # the routing prompt stays short
