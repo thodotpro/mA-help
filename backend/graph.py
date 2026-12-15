@@ -108,7 +108,7 @@ def await_hero_action(state: QuestState) -> dict:
     elif payload.get("type") == "photo":
         path = payload["path"]
         db.set_proof_photo(state["quest_id"], path)
-        db.add_message(state["quest_id"], "HERO", payload.get("note") or "📷 Proof photo", path)
+        db.add_message(state["quest_id"], "HERO", payload.get("note") or "Proof photo", path)
         update["latest_photo_path"] = path
     return update
 
@@ -161,7 +161,7 @@ def award_points(state: QuestState) -> dict:
     """Credit the bounty to the hero's ledger and close the quest."""
     points = state["bounty_points"]
     hero_id = state["assigned_hero_id"]
-    hero = next(h for h in db.list_heroes() if h["id"] == hero_id)
+    hero = db.get_user(hero_id)
     db.award_points(
         state["quest_id"],
         hero_id,

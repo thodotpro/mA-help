@@ -47,3 +47,32 @@ async function resizeToJpeg(file: File): Promise<string> {
   const url = canvas.toDataURL('image/jpeg', JPEG_QUALITY / 100)
   return url.slice(url.indexOf(',') + 1)
 }
+
+const AVATAR_SIZE = 160
+
+/** Lets the person pick a picture and returns it as a small square JPEG data URL, or null. */
+export function pickAvatar(): Promise<string | null> {
+  return new Promise((resolve) => {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = 'image/*'
+    input.onchange = async () => {
+      const file = input.files?.[0]
+      if (!file) return resolve(null)
+      try {
+        const bitmap = await createImageBitmap(file)
+        const side = Math.min(bitmap.width, bitmap.height)
+        const canvas = document.createElement('canvas')
+        canvas.width = canvas.height = AVATAR_SIZE
+        canvas
+          .getContext('2d')!
+          .drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, AVATAR_SIZE, AVATAR_SIZE)
+        resolve(canvas.toDataURL('image/jpeg', 0.8))
+      } catch {
+        resolve(null)
+      }
+    }
+    input.oncancel = () => resolve(null)
+    input.click()
+  })
+}

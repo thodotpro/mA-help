@@ -68,7 +68,7 @@ def test_rejects_bad_requests(quest):
     client, quest_id = quest
     assert upload(client, quest_id, "%%%").status_code == 422
     assert upload(client, quest_id, b64(b"just text")).status_code == 422
-    assert upload(client, quest_id, b64(JPEG), hero=None).status_code == 400
+    assert upload(client, quest_id, b64(JPEG), hero=None).status_code == 401
     assert upload(client, quest_id, b64(JPEG), hero="hero_elena").status_code == 403
     assert upload(client, "missing", b64(JPEG)).status_code == 404
     too_big = b64(JPEG + b"\x00" * uploads.MAX_PHOTO_BYTES)

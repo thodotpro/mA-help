@@ -41,10 +41,20 @@ def record(status: str, name: str, detail: str = "") -> None:
     print(f"[{status}] {name}" + (f" - {detail}" if detail else ""), flush=True)
 
 
+_tokens: dict[str, str] = {}
+
+
+def token_for(api: str, user_id: str) -> str:
+    """Sign in with the demo login, like the app does."""
+    if user_id not in _tokens:
+        _tokens[user_id] = call(api, "POST", "/v1/auth/demo-login", {"user_id": user_id}, timeout=10)[1]["token"]
+    return _tokens[user_id]
+
+
 def call(api: str, method: str, path: str, body=None, hero=None, timeout=300):
     headers = {"Content-Type": "application/json"}
     if hero:
-        headers["X-Hero-Id"] = hero
+        headers["Authorization"] = "Bearer " + token_for(api, hero)
     data = json.dumps(body).encode() if body is not None else None
     request = urllib.request.Request(api + path, data, headers, method=method)
     try:
@@ -89,7 +99,7 @@ def check_scenarios(api: str) -> None:
         def poll():
             time.sleep(random.uniform(0, POLL_SECONDS))  # the app is at a random point of its cycle
             while not stop.is_set():
-                _, data = call(api, "GET", f"/v1/quests?hero_id={hero}")
+                _, data = call(api, "GET", "/v1/quests", hero=hero)
                 if started.is_set() and data["quests"] and not seen_at:
                     seen_at.append(time.time() - t0[0])
                     return

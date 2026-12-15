@@ -25,7 +25,7 @@ def solve(client, monkeypatch, *verdicts) -> tuple[str, dict]:
 
 
 def alex(client) -> dict:
-    return next(h for h in client.get("/v1/heroes").json() if h["id"] == "hero_alex")
+    return next(h for h in client.get("/v1/heroes", headers={"X-Hero-Id": "hero_alex"}).json() if h["id"] == "hero_alex")
 
 
 def test_resolving_pays_the_bounty(client, monkeypatch):

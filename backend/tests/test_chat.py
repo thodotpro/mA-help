@@ -55,7 +55,7 @@ def test_chat_checks(client, monkeypatch):
     fake_replies(monkeypatch, json.dumps(ANSWER))
     quest_id = client.post("/v1/quests", json=ERROR).json()["quest_id"]
     url, body = f"/v1/quests/{quest_id}/chat", {"message": "Hi"}
-    assert client.post(url, json=body).status_code == 400
+    assert client.post(url, json=body).status_code == 401
     assert client.post(url, json=body, headers=hero("hero_elena")).status_code == 403
     assert client.post("/v1/quests/missing/chat", json=body, headers=hero()).status_code == 404
     assert client.post(url, json={"message": ""}, headers=hero()).status_code == 422
