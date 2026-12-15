@@ -36,8 +36,10 @@ class Judgement(BaseModel):
 
 # Step 1 sees only the image. When the model also knew what the photo should show, it
 # "saw" it in blank, black and noise images and approved everything.
-DESCRIBE_PROMPT = """Describe in one or two short sentences what is visible in this photo.
-Name the main objects, any readable text or handwriting, and their state.
+DESCRIBE_PROMPT = """Describe in two or three short sentences what is visible in this photo.
+Name the main objects and their state: for example a switch up or down and what its label says,
+a light on or off, a cable plugged in or not. Also say whether there is any handwriting, ink or
+signature, and quote readable labels.
 If the image is blank, uniformly colored, very dark or blurry, or has no clear subject, say exactly that.
 Do not guess and do not mention anything you cannot see."""
 
@@ -51,9 +53,10 @@ The photo must show: {criteria}
 Description of the photo: {description}
 
 Rules:
-- passed is true if the description plausibly matches what is required. Do not insist on
-  exact wording or perfect quality: for example "handwriting in ink on paper" matches a
-  required hand-written signature on a document.
+- passed is true if the description plausibly matches the main thing that is required. Do not
+  insist on every detail, exact wording or perfect quality; if the criteria name two things and
+  the description matches the first and does not contradict the second, it still passes. For
+  example "handwriting in ink on paper" matches a required hand-written signature on a document.
 - A description of a blank, dark, blurry or unrelated image, or one that shows the problem
   still present, means passed is false.
 - princess_reply: one or two short sentences in the voice of a playful AI princess. Speak as

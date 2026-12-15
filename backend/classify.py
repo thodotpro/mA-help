@@ -44,7 +44,9 @@ DESCRIPTION_PROMPT = """You write a short RPG-style quest for a physical fault (
 Reply with one JSON object:
 {{"quest_title": "<max 40 characters>",
  "princess_message": "<one dramatic sentence from an AI princess, max 100 characters>",
- "verification_criteria": "<what a proof photo must show, max 80 characters>"}}
+ "verification_criteria": "<the ONE thing a single proof photo must show once fixed, max 80 characters>"}}
+verification_criteria must name one object and its fixed state, for example "Breaker switch in the ON position",
+"Network cable plugged into the switch port" or "Handwritten signature on the invoice". Never ask for two things.
 Source system: {source_system}
 Location: {location_hint}
 Fault: {raw_error}
