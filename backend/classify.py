@@ -15,75 +15,67 @@ MAX_ATTEMPTS = 3  # first call plus 2 retries
 logger = logging.getLogger("uvicorn.error")
 
 
-class Classification(BaseModel):
-    """PRD section 3.3, schema 1."""
+Category = Literal["ELECTRICAL", "NETWORK", "SIGNATURE", "GENERAL"]
 
-    error_category: Literal["ELECTRICAL", "NETWORK", "SIGNATURE", "GENERAL"]
-    required_skill: Literal["electrician", "network_ops", "authorized_signer", "general"]
-    bounty_points: int = Field(ge=25, le=250)
-    quest_title: str = Field(max_length=60)
-    princess_message: str = Field(max_length=240)
-    verification_criteria: str = Field(max_length=160)
+
+class Routing(BaseModel):
+    """Step 1: just enough to pick a person. Short output, so the quest appears fast."""
+
+    error_category: Category
     confidence: float = Field(ge=0, le=1)
 
 
-PROMPT = """You route physical-world faults to staff. Messages may be in English or German.
+class Description(BaseModel):
+    """Step 2: the wording of the quest, filled in while the quest is already on the board."""
 
-Categories and skills:
-- ELECTRICAL / electrician: power, fuses, breakers (German: Sicherung, Strom)
-- NETWORK / network_ops: cables, switches, ports, connectivity
-- SIGNATURE / authorized_signer: wet-ink signatures (German: Unterschrift)
-- GENERAL / general: anything else
+    quest_title: str = Field(max_length=60)
+    princess_message: str = Field(max_length=240)
+    verification_criteria: str = Field(max_length=160)
 
-Reply with exactly one flat JSON object with these keys and nothing else:
-{{"error_category": "<ELECTRICAL|NETWORK|SIGNATURE|GENERAL>",
- "required_skill": "<electrician|network_ops|authorized_signer|general>",
- "bounty_points": <integer 25-250>,
- "quest_title": "<text>",
- "princess_message": "<text>",
- "verification_criteria": "<text>",
- "confidence": <number 0-1>}}
 
-quest_title: short RPG quest name, at most 40 characters.
-princess_message: one short dramatic sentence from an AI princess, at most 100 characters.
-verification_criteria: what a proof photo must show, at most 80 characters.
-bounty_points: 25 to 250 depending on urgency.
-confidence: how sure you are about the category, 0 to 1.
-
-Source system: {source_system}
-Location: {location_hint}
-Error: {raw_error}
+ROUTING_PROMPT = """Classify a physical-world fault (English or German). Reply with one JSON object:
+{{"error_category": "ELECTRICAL|NETWORK|SIGNATURE|GENERAL", "confidence": <0-1>}}
+ELECTRICAL: power, fuses, breakers (Sicherung, Strom). NETWORK: cables, switches, ports, connectivity.
+SIGNATURE: wet-ink signatures (Unterschrift). GENERAL: anything else.
+Fault: {raw_error}
 """
 
-# The demo scenarios expect fixed rewards (PRD section 7). The model also suggests a
-# value, but it picked 150 for everything, so the category decides.
-BOUNTY_BY_CATEGORY = {"ELECTRICAL": 150, "NETWORK": 100, "SIGNATURE": 75, "GENERAL": 50}
+DESCRIPTION_PROMPT = """You write a short RPG-style quest for a physical fault (English or German).
+Reply with one JSON object:
+{{"quest_title": "<max 40 characters>",
+ "princess_message": "<one dramatic sentence from an AI princess, max 100 characters>",
+ "verification_criteria": "<what a proof photo must show, max 80 characters>"}}
+Source system: {source_system}
+Location: {location_hint}
+Fault: {raw_error}
+"""
 
-FALLBACK = Classification(
-    error_category="GENERAL",
-    required_skill="general",
-    bounty_points=50,
+# The demo scenarios expect fixed rewards (PRD section 7), so the category decides.
+BOUNTY_BY_CATEGORY = {"ELECTRICAL": 150, "NETWORK": 100, "SIGNATURE": 75, "GENERAL": 50}
+SKILL_BY_CATEGORY = {
+    "ELECTRICAL": "electrician",
+    "NETWORK": "network_ops",
+    "SIGNATURE": "authorized_signer",
+    "GENERAL": "general",
+}
+
+FALLBACK_ROUTING = Routing(error_category="GENERAL", confidence=0.0)
+FALLBACK_DESCRIPTION = Description(
     quest_title="A Mysterious Disturbance",
     princess_message="Hero, something is wrong in the realm and I cannot tell what!",
     verification_criteria="Photo shows that the reported problem has been fixed.",
-    confidence=0.0,
 )
 
 
-def classify(source_system: str, raw_error: str, location_hint: str) -> Classification:
-    """Ask the model; fall back to a general quest so no incident gets lost."""
-    prompt = PROMPT.format(
-        source_system=source_system,
-        location_hint=location_hint,
-        raw_error=raw_error,
-    )
+def _ask(prompt: str, model: type[BaseModel], num_predict: int, fallback):
+    """One JSON answer from the model, validated; the fallback if it keeps failing."""
     payload = {
         "model": OLLAMA_MODEL,
         "prompt": prompt,
         "format": "json",
         "stream": False,
         "think": False,
-        "options": {"temperature": 0.2, "num_predict": 300},
+        "options": {"temperature": 0.2, "num_predict": num_predict},
     }
     for attempt in range(1, MAX_ATTEMPTS + 1):
         answer = ""
@@ -93,21 +85,42 @@ def classify(source_system: str, raw_error: str, location_hint: str) -> Classifi
             )
             response.raise_for_status()
             answer = response.json()["response"]
-            return Classification.model_validate_json(answer)
+            return model.model_validate_json(answer)
         except (httpx.HTTPError, ValidationError, ValueError, KeyError) as exc:
             logger.warning(
-                "Classification attempt %d failed: %s | answer: %.200s", attempt, exc, answer
+                "%s attempt %d failed: %s | answer: %.200s", model.__name__, attempt, exc, answer
             )
-    return FALLBACK
+    return fallback
+
+
+def warm_up() -> None:
+    """Load the model into memory so the first real quest does not wait for it (about 15 s)."""
+    try:
+        httpx.post(
+            f"{OLLAMA_BASE_URL}/api/generate",
+            json={"model": OLLAMA_MODEL, "prompt": "Ready?", "stream": False, "think": False,
+                  "options": {"num_predict": 1}},
+            timeout=300,
+        ).raise_for_status()
+        logger.info("Model %s is loaded", OLLAMA_MODEL)
+    except httpx.HTTPError as exc:
+        logger.warning("Model warm-up failed: %r", exc)
+
+
+def route(raw_error: str) -> Routing:
+    """Step 1 (about 1 s on a CPU): category and confidence."""
+    return _ask(ROUTING_PROMPT.format(raw_error=raw_error), Routing, 60, FALLBACK_ROUTING)
+
+
+def describe(source_system: str, raw_error: str, location_hint: str) -> Description:
+    """Step 2 (2-3 s on a CPU): title, princess message and photo criteria."""
+    prompt = DESCRIPTION_PROMPT.format(
+        source_system=source_system, location_hint=location_hint, raw_error=raw_error
+    )
+    return _ask(prompt, Description, 200, FALLBACK_DESCRIPTION)
 
 
 MIN_CONFIDENCE = 0.6
-SKILL_BY_CATEGORY = {
-    "ELECTRICAL": "electrician",
-    "NETWORK": "network_ops",
-    "SIGNATURE": "authorized_signer",
-    "GENERAL": "general",
-}
 
 
 def select_hero(required_skill: str, confidence: float, heroes: list[dict]) -> str | None:

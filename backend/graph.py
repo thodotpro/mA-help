@@ -11,7 +11,14 @@ from langgraph.types import interrupt
 
 import db
 from chat import answer
-from classify import BOUNTY_BY_CATEGORY, classify, escalation_reason, select_hero
+from classify import (
+    BOUNTY_BY_CATEGORY,
+    SKILL_BY_CATEGORY,
+    describe,
+    escalation_reason,
+    route,
+    select_hero,
+)
 from verify import EXTERNAL_FAILED_REPLY, check_photo, external_check
 
 
@@ -87,23 +94,38 @@ def ingest(state: QuestState) -> dict:
 
 
 def classify_and_assign(state: QuestState) -> dict:
-    result = classify(state["source_system"], state["raw_error"], state["location_hint"])
-    update = result.model_dump(exclude={"confidence"})
-    update["routing_confidence"] = result.confidence
-    update["bounty_points"] = BOUNTY_BY_CATEGORY[result.error_category]
-    update["assigned_hero_id"] = select_hero(
-        result.required_skill, result.confidence, db.heroes_with_load()
-    )
+    """Step 1: category, person and bounty. The quest is on the board as soon as this returns."""
+    result = route(state["raw_error"])
+    skill = SKILL_BY_CATEGORY[result.error_category]
+    update = {
+        "error_category": result.error_category,
+        "required_skill": skill,
+        "routing_confidence": result.confidence,
+        "bounty_points": BOUNTY_BY_CATEGORY[result.error_category],
+        "assigned_hero_id": select_hero(skill, result.confidence, db.heroes_with_load()),
+        # Written by describe_quest a moment later.
+        "quest_title": None,
+        "princess_message": None,
+        "verification_criteria": None,
+    }
     if update["assigned_hero_id"]:
         update["status"] = "WAITING_FOR_HERO"
         update["escalation_reason"] = None
     else:
         # Nobody qualified: an admin decides (see /v1/admin/quests/{id}/assign).
         update["status"] = "ESCALATED"
-        update["escalation_reason"] = escalation_reason(result.required_skill, result.confidence)
+        update["escalation_reason"] = escalation_reason(skill, result.confidence)
     db.assign_quest(state["quest_id"], update)
     if update["status"] == "ESCALATED":
         db.audit("system", "quest_escalated", state["quest_id"], {"reason": update["escalation_reason"]})
+    return update
+
+
+def describe_quest(state: QuestState) -> dict:
+    """Step 2: wording of the quest. Until it is saved the quest cannot be accepted."""
+    text = describe(state["source_system"], state["raw_error"], state["location_hint"])
+    update = text.model_dump()
+    db.set_quest_text(state["quest_id"], update)
     return update
 
 
@@ -200,8 +222,10 @@ def build_graph(conn: sqlite3.Connection) -> CompiledStateGraph:
     builder.add_edge(START, "ingest")
     builder.add_node("classify_and_assign", classify_and_assign)
     builder.add_edge("ingest", "classify_and_assign")
+    builder.add_node("describe_quest", describe_quest)
+    builder.add_edge("classify_and_assign", "describe_quest")
     builder.add_node("await_hero_action", await_hero_action)
-    builder.add_edge("classify_and_assign", "await_hero_action")
+    builder.add_edge("describe_quest", "await_hero_action")
     builder.add_node("answer_question", answer_question)
     builder.add_node("verify_fix", verify_fix)
     builder.add_node("award_points", award_points)

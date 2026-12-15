@@ -75,6 +75,8 @@ Skills and roles can only be changed by an admin; the RPG class follows from the
 
 ## Live demo trigger
 
+The backend loads the model at startup and Ollama keeps it loaded (`OLLAMA_KEEP_ALIVE=-1`), so the first quest is not slow. `scripts/acceptance.py --runs 10` measures how long until a quest is visible (30 runs).
+
 `simulate_incident.py` creates one of the three demo incidents, warms up the model first, and follows the quest in the terminal:
 
 ```bash

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { claimQuest, fetchQuest, sendChat, sendPhoto, type Message, type QuestDetail } from '@/api'
 import AppIcon from '@/components/AppIcon.vue'
@@ -31,7 +31,10 @@ const rejection = computed(() =>
     : undefined,
 )
 /** One sentence that says what happens next, for someone using the app the first time. */
+/** The quest is on the board a second after it was reported; its text follows a few seconds later. */
+const preparing = computed(() => !!quest.value && !quest.value.princess_message)
 const nextStep = computed(() => {
+  if (preparing.value) return 'The AI is writing the quest. This takes a few seconds.'
   if (!open.value) return 'Nothing left to do. The points are credited.'
   if (inspecting.value) return 'Wait while the photo is checked.'
   if (quest.value?.status === 'WAITING_FOR_HERO') return 'Accept the quest, then go to the location.'
@@ -179,7 +182,16 @@ async function submitPhoto() {
   }
 }
 
-onMounted(load)
+let refresh: ReturnType<typeof setInterval> | undefined
+onMounted(async () => {
+  await load()
+  // Fetch again until the AI has written the quest text.
+  refresh = setInterval(() => {
+    if (preparing.value) void load()
+    else clearInterval(refresh)
+  }, 1000)
+})
+onBeforeUnmount(() => clearInterval(refresh))
 </script>
 
 <template>
@@ -315,7 +327,7 @@ onMounted(load)
       <template v-else-if="quest">
         <p class="text-center text-sm text-muted">{{ nextStep }}</p>
         <button v-if="inspecting" class="btn btn-primary animate-pulse" disabled>Checking photo, about 20 s…</button>
-        <button v-else-if="quest.status === 'WAITING_FOR_HERO'" class="btn btn-primary" @click="accept">Accept quest</button>
+        <button v-else-if="quest.status === 'WAITING_FOR_HERO'" class="btn btn-primary" :disabled="preparing" @click="accept">Accept quest</button>
         <button v-else class="btn btn-primary" :disabled="sending" @click="choosePhoto">
           <AppIcon name="camera" />
           {{ quest.status === 'NEEDS_RETRY' ? 'Send a new photo' : 'Submit proof photo' }}

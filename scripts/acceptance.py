@@ -5,6 +5,7 @@ Run on the host while the stack is up:
 
     python3 scripts/acceptance.py
     python3 scripts/acceptance.py --good-photo path/to/fixed-breaker.jpg
+    python3 scripts/acceptance.py --runs 10   # 30 measurements of the time until a quest is visible
 
 It clears all quests and points first. What it cannot do (Android emulator,
 camera, looking at the screen) is listed in docs/ACCEPTANCE.md.
@@ -30,7 +31,7 @@ SCENARIOS = [
     ("Unplugged cable", "hero_elena", 100, "Ethernet link down on Switch 4B, Port 4. ERP sync stalled."),
     ("Wet-ink signature", "hero_marcus", 75, "Invoice #9041 requires physical wet-ink signature from authorized officer."),
 ]
-POLL_SECONDS = 2.0  # same as the app
+POLL_SECONDS = 1.0  # same as the app
 LIMIT_SECONDS = 6.0
 
 results: list[tuple[str, str, str]] = []
@@ -87,41 +88,52 @@ def check_health(api: str) -> bool:
     return ok
 
 
-def check_scenarios(api: str) -> None:
-    """Routing, points and how long until a polling app sees the quest."""
+def check_scenarios(api: str, runs: int) -> None:
+    """Routing, points and how long until a polling app sees the quest (issue 34)."""
     call(api, "POST", "/v1/demo/reset")
+    seen_times: list[float] = []
     for name, hero, points, error in SCENARIOS:
-        seen_at: list[float] = []
-        started = threading.Event()
-        stop = threading.Event()
-        t0 = [0.0]
+        for run in range(1, runs + 1):
+            label = f"{name} #{run}"
+            before = {q["id"] for q in call(api, "GET", "/v1/quests", hero=hero)[1]["quests"]}
+            seen_at: list[float] = []
+            started = threading.Event()
+            stop = threading.Event()
+            t0 = [0.0]
 
-        def poll():
-            time.sleep(random.uniform(0, POLL_SECONDS))  # the app is at a random point of its cycle
-            while not stop.is_set():
-                _, data = call(api, "GET", "/v1/quests", hero=hero)
-                if started.is_set() and data["quests"] and not seen_at:
-                    seen_at.append(time.time() - t0[0])
-                    return
-                time.sleep(POLL_SECONDS)
+            def poll():
+                time.sleep(random.uniform(0, POLL_SECONDS))  # the app is at a random point of its cycle
+                while not stop.is_set():
+                    _, data = call(api, "GET", "/v1/quests", hero=hero)
+                    if started.is_set() and not seen_at and any(q["id"] not in before for q in data["quests"]):
+                        seen_at.append(time.time() - t0[0])
+                        return
+                    time.sleep(POLL_SECONDS)
 
-        poller = threading.Thread(target=poll, daemon=True)
-        poller.start()
-        time.sleep(0.2)
-        t0[0] = time.time()
-        started.set()
-        status, quest = call(api, "POST", "/v1/quests", {
-            "source_system": "acceptance", "raw_error": error, "location_hint": name})
-        poller.join(timeout=POLL_SECONDS + 5)
-        stop.set()
+            poller = threading.Thread(target=poll, daemon=True)
+            poller.start()
+            time.sleep(0.2)
+            t0[0] = time.time()
+            started.set()
+            status, quest = call(api, "POST", "/v1/quests", {
+                "source_system": "acceptance", "raw_error": error, "location_hint": name})
+            written = time.time() - t0[0]  # the wording is finished when the request returns
+            poller.join(timeout=POLL_SECONDS + 5)
+            stop.set()
 
-        routed = status == 201 and quest["assigned_hero_id"] == hero and quest["bounty_points"] == points
-        record("PASS" if routed else "FAIL", f"{name}: routed to {hero}, {points} pts",
-               f"got {quest.get('assigned_hero_id')}, {quest.get('bounty_points')} pts, {quest.get('error_category')}")
-        visible = seen_at[0] if seen_at else None
-        record("PASS" if visible is not None and visible <= LIMIT_SECONDS else "FAIL",
-               f"{name}: visible to a polling app within {LIMIT_SECONDS:.0f}s",
-               f"{visible:.1f}s" if visible is not None else "never seen")
+            routed = status == 201 and quest["assigned_hero_id"] == hero and quest["bounty_points"] == points
+            record("PASS" if routed else "FAIL", f"{label}: routed to {hero}, {points} pts",
+                   f"got {quest.get('assigned_hero_id')}, {quest.get('bounty_points')} pts, {quest.get('error_category')}")
+            visible = seen_at[0] if seen_at else None
+            if visible is not None:
+                seen_times.append(visible)
+            record("PASS" if visible is not None and visible <= LIMIT_SECONDS else "FAIL",
+                   f"{label}: visible to a polling app within {LIMIT_SECONDS:.0f}s",
+                   f"{visible:.1f}s (text complete after {written:.1f}s)" if visible is not None else "never seen")
+    if seen_times:
+        print(f"\nTime until visible over {len(seen_times)} runs: "
+              f"best {min(seen_times):.1f}s, average {sum(seen_times) / len(seen_times):.1f}s, "
+              f"worst {max(seen_times):.1f}s (limit {LIMIT_SECONDS:.0f}s)")
 
 
 def check_restart_and_photo(api: str, compose: list[str], good_photo: str | None) -> None:
@@ -162,12 +174,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--api-url", default="http://localhost:8000")
     parser.add_argument("--compose", default="docker compose", help="command used to restart the backend")
+    parser.add_argument("--runs", type=int, default=4, help="runs per scenario for the visibility time (3 scenarios)")
     parser.add_argument("--good-photo", help="a real photo that shows the breaker fix")
     args = parser.parse_args()
     api = args.api_url.rstrip("/")
 
     if check_health(api):
-        check_scenarios(api)
+        check_scenarios(api, args.runs)
         check_restart_and_photo(api, shlex.split(args.compose), args.good_photo)
 
     failed = sum(1 for status, *_ in results if status == "FAIL")

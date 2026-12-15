@@ -457,6 +457,16 @@ def set_quest_status(quest_id: str, status: str) -> None:
         conn.execute("UPDATE quests SET status = ? WHERE id = ?", (status, quest_id))
 
 
+def set_quest_text(quest_id: str, text: dict) -> None:
+    """Title, princess message and criteria arrive after the quest was routed."""
+    with connect() as conn:
+        conn.execute(
+            "UPDATE quests SET quest_title = :quest_title, princess_message = :princess_message, "
+            "verification_criteria = :verification_criteria WHERE id = :id",
+            {**text, "id": quest_id},
+        )
+
+
 def set_assignment(quest_id: str, hero_id: str) -> None:
     with connect() as conn:
         conn.execute(

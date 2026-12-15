@@ -3,6 +3,7 @@
 import re
 import logging
 import sqlite3
+import threading
 import uuid
 from contextlib import asynccontextmanager
 
@@ -18,7 +19,7 @@ from pydantic import BaseModel, Field
 import auth
 import db
 import uploads
-from classify import OLLAMA_BASE_URL, SKILL_BY_CATEGORY, select_hero
+from classify import OLLAMA_BASE_URL, SKILL_BY_CATEGORY, select_hero, warm_up
 from graph import build_graph, initial_state
 
 logger = logging.getLogger("uvicorn.error")
@@ -29,6 +30,9 @@ async def lifespan(app: FastAPI):
     db.init_db()
     uploads.UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(db.DB_PATH, check_same_thread=False)
+    if os.getenv("MAIHELP_WARM_UP", "1") == "1":
+        # In the background, so the API answers right away while the model loads.
+        threading.Thread(target=warm_up, daemon=True).start()
     try:
         app.state.graph = build_graph(conn)
         yield
@@ -298,11 +302,19 @@ def claim_quest(quest_id: str, request: Request, user: Annotated[dict, Depends(r
         raise HTTPException(403, "Quest is assigned to another hero")
     if quest["status"] != "WAITING_FOR_HERO":
         raise HTTPException(409, f"Quest cannot be claimed in status {quest['status']}")
+    if not is_prepared(request.app.state.graph, quest_id):
+        raise HTTPException(409, "The quest is still being prepared. Please try again in a moment.")
     request.app.state.graph.invoke(
         Command(resume={"type": "claim", "hero_id": user["id"]}),
         config={"configurable": {"thread_id": quest_id}},
     )
     return db.get_quest(quest_id)
+
+
+def is_prepared(graph, quest_id: str) -> bool:
+    """True once the workflow waits for a person; before that the quest text is still being written."""
+    state = graph.get_state({"configurable": {"thread_id": quest_id}})
+    return state.next == ("await_hero_action",)
 
 
 def authorize_hero_action(quest_id: str, graph, user: dict) -> dict:
@@ -421,7 +433,7 @@ def assign_to(quest: dict, person: dict, actor_id: str, how: str) -> None:
     request_graph.update_state(
         {"configurable": {"thread_id": quest["id"]}},
         {"assigned_hero_id": person["id"], "status": "WAITING_FOR_HERO", "escalation_reason": None},
-        as_node="classify_and_assign",
+        as_node="describe_quest",
     )
     db.audit(actor_id, how, quest["id"], {"from": quest["assigned_hero_id"], "to": person["id"]})
 
@@ -431,6 +443,8 @@ def route_waiting_quests() -> None:
     for quest in db.list_quests(status="ESCALATED"):
         if "not sure" in (quest["escalation_reason"] or ""):
             continue  # an unsure AI needs a human decision, not just a free person
+        if not is_prepared(app.state.graph, quest["id"]):
+            continue
         skill = SKILL_BY_CATEGORY.get(quest["error_category"] or "GENERAL", "general")
         heroes = db.heroes_with_load()
         picked = select_hero(skill, 1.0, heroes)
@@ -450,6 +464,8 @@ def assign_quest(quest_id: str, body: AssignBody, admin: Admin):
         raise HTTPException(404, "Quest not found")
     if quest["status"] not in ("ESCALATED", "WAITING_FOR_HERO"):
         raise HTTPException(409, f"Quest cannot be reassigned in status {quest['status']}")
+    if not is_prepared(app.state.graph, quest_id):
+        raise HTTPException(409, "The quest is still being prepared. Please try again in a moment.")
     person = db.get_user(body.hero_id)
     if person is None:
         raise HTTPException(404, "Unknown user")
