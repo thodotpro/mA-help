@@ -25,17 +25,18 @@ def hero(hero_id: str) -> dict:
     return {"X-Hero-Id": hero_id}
 
 
-def test_list_by_hero_and_status(client, monkeypatch):
+def test_list_is_limited_to_own_quests(client, monkeypatch):
     quest_id = create(client, monkeypatch)
 
-    alex = client.get("/v1/quests", params={"hero_id": "hero_alex"}).json()
+    alex = client.get("/v1/quests", headers=hero("hero_alex")).json()
     assert [q["id"] for q in alex["quests"]] == [quest_id]
     assert alex["total_points"] == 0
-    assert client.get("/v1/quests", headers=hero("hero_alex")).json() == alex
-    assert client.get("/v1/quests", params={"hero_id": "hero_elena"}).json()["quests"] == []
-    assert client.get("/v1/quests").json()["total_points"] is None
-    assert client.get("/v1/quests", params={"status": "IN_PROGRESS"}).json()["quests"] == []
-    assert client.get("/v1/quests", params={"hero_id": "nobody"}).status_code == 404
+    assert client.get("/v1/quests", headers=hero("hero_elena")).json()["quests"] == []
+    # A hero cannot look at someone else by asking for them.
+    other = client.get("/v1/quests", params={"hero_id": "hero_alex"}, headers=hero("hero_elena"))
+    assert other.json()["quests"] == []
+    assert client.get("/v1/quests").status_code == 401
+    assert client.get("/v1/quests", params={"status": "IN_PROGRESS"}, headers=hero("hero_alex")).json()["quests"] == []
 
 
 def test_detail_has_messages(client, monkeypatch):
@@ -50,7 +51,7 @@ def test_claim(client, monkeypatch):
     quest_id = create(client, monkeypatch)
     url = f"/v1/quests/{quest_id}/claim"
 
-    assert client.post(url).status_code == 400
+    assert client.post(url).status_code == 401
     assert client.post(url, headers=hero("hero_elena")).status_code == 403
     assert client.post("/v1/quests/missing/claim", headers=hero("hero_alex")).status_code == 404
 

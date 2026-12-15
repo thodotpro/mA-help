@@ -52,12 +52,24 @@ The end-to-end flow works like this:
 
 1. **An automated system hits a physical blocker** and sends an error to `POST /v1/quests` (or you trigger one with the demo script).
 2. **AI classifies & assigns the quest:** `gemma4:e2b` categorizes the incident (`ELECTRICAL`, `NETWORK`, `SIGNATURE`, or `GENERAL`), writes an AI Princess distress call, and assigns the matching Hero (**Alex**, **Elena**, or **Marcus**).
-3. **Hero picks up the quest on mobile:** Open the app, use the **Hero Switcher** at the top to select your character, and view incoming quests on the Quest Board.
+3. **Hero picks up the quest on mobile:** Sign in (demo accounts: Alex, Elena, Marcus). Each person sees only their own quests on the Quest Board.
 4. **Ask questions if needed:** Open the quest chat to ask where a breaker panel or network rack is located — the AI Princess answers using local building knowledge.
 5. **Submit a proof photo:** Tap **Submit Proof Photo**, take a picture (or pick a test image), and `gemma4:e2b` checks whether the issue is actually fixed.
 6. **Earn Bonuspunkte:** Once verified, the quest is marked `RESOLVED` and points are added to the Hero's total.
 
 ---
+
+## Roles and sign-in (demo)
+
+The sign-in screen offers demo accounts in place of the company SSO (OpenID Connect). The server hands out a signed, 8-hour token and checks the role on every request:
+
+| Account | Role | Can do |
+|---|---|---|
+| Alex, Elena | employee (`hero`) | own quests, chat, photo, points account, ranking, profile (avatar, display name, on/off duty) |
+| Marcus | employee with signing authority (`signer`) | same as above |
+| Dana | `admin` | `/admin`: all quests, assign skills and roles, add employees, site knowledge, ranking mode (off / anonymous / named), points ledger, audit log, trigger demo incidents |
+
+Skills and roles can only be changed by an admin; the RPG class follows from the skills. All admin changes are written to the audit log. Environment variables: `MAIHELP_DEMO_MODE` (default `1`; `0` disables the demo login and makes the demo reset admin-only), `MAIHELP_SYSTEM_API_KEY` (if set, connected systems must send it as `X-API-Key` to `POST /v1/quests`), `MAIHELP_AUTH_SECRET` (token signing key, change it outside the demo).
 
 ## Live demo trigger
 

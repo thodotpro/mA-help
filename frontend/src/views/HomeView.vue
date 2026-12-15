@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted } from 'vue'
-import HeroSwitcher from '@/components/HeroSwitcher.vue'
+import AppHeader from '@/components/AppHeader.vue'
 import QuestCard from '@/components/QuestCard.vue'
+import { useAuthStore } from '@/stores/auth'
 import { useBoardStore } from '@/stores/board'
 
 const board = useBoardStore()
+const auth = useAuthStore()
 
 /** Quests already started come first, then the most valuable (= most urgent) one. */
 const open = computed(() => {
@@ -20,8 +22,8 @@ onBeforeUnmount(() => board.stop())
 </script>
 
 <template>
-  <HeroSwitcher />
-  <main class="mx-auto max-w-md space-y-5 p-4 pb-safe">
+  <AppHeader :points="board.totalPoints" />
+  <main class="mx-auto max-w-md space-y-5 p-4 pb-28">
     <p v-if="board.offline" class="rounded-xl bg-danger-tint px-4 py-3 text-sm text-danger" role="status">
       No connection to the mAIhelp server. Trying again automatically.
     </p>
@@ -32,7 +34,10 @@ onBeforeUnmount(() => board.stop())
     </section>
     <div v-else-if="!board.offline" class="card px-6 py-10 text-center">
       <p class="text-lg font-bold">All clear</p>
-      <p class="mt-1 text-sm text-muted">New quests appear here by themselves, with a short sound.</p>
+      <p v-if="!auth.user?.is_available" class="mt-1 text-sm text-muted">
+        You are off duty, so no new quests are assigned to you. Switch back on in your profile.
+      </p>
+      <p v-else class="mt-1 text-sm text-muted">New quests appear here by themselves, with a short sound.</p>
     </div>
 
     <section v-if="open.length > 1">

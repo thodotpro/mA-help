@@ -1,28 +1,21 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
-import {
-  claimQuest,
-  fetchHeroes,
-  fetchQuest,
-  sendChat,
-  sendPhoto,
-  type Hero,
-  type Message,
-  type QuestDetail,
-} from '@/api'
+import { claimQuest, fetchQuest, sendChat, sendPhoto, type Message, type QuestDetail } from '@/api'
 import AppIcon from '@/components/AppIcon.vue'
+import CameraRationale from '@/components/CameraRationale.vue'
 import PhotoReview from '@/components/PhotoReview.vue'
 import ThemeToggle from '@/components/ThemeToggle.vue'
 import VictoryModal from '@/components/VictoryModal.vue'
 import { capturePhoto } from '@/camera'
+import { Capacitor } from '@capacitor/core'
 import { priority, statusLabel } from '@/quest'
-import { useBoardStore } from '@/stores/board'
+import { useAuthStore } from '@/stores/auth'
 
 const props = defineProps<{ id: string }>()
-const board = useBoardStore()
+const auth = useAuthStore()
 const router = useRouter()
-const victory = ref<{ points: number; heroes: Hero[] } | null>(null)
+const victory = ref<{ points: number } | null>(null)
 
 const quest = ref<QuestDetail | null>(null)
 const messages = ref<Message[]>([])
@@ -50,9 +43,9 @@ const preview = ref<string | null>(null)
 const sentPhoto = ref<string | null>(null)
 const photoError = ref('')
 
-const PHOTO_MESSAGE = '📷 Proof photo' // stored by the backend for every photo
+const PHOTO_MESSAGES = ['Proof photo', '\u{1F4F7} Proof photo'] // current and earlier wording stored by the backend
 const lastPhotoIndex = computed(() =>
-  messages.value.map((m) => m.body).lastIndexOf(PHOTO_MESSAGE),
+  messages.value.map((m) => PHOTO_MESSAGES.includes(m.body)).lastIndexOf(true),
 )
 const steps = ['Accept', 'Fix it', 'Photo check']
 const step = computed(() => {
@@ -63,14 +56,13 @@ const step = computed(() => {
 
 const quickPrompts = ['Where exactly is it?', 'What do I need?', 'How do I fix it?']
 
-const heroId = computed(() => board.heroId)
+const heroId = computed(() => auth.user?.id ?? null)
 const canAct = computed(
   () => !!quest.value && !!heroId.value && heroId.value === quest.value.assigned_hero_id,
 )
 const open = computed(() => quest.value && quest.value.status !== 'RESOLVED')
 const hint = computed(() => {
   if (!quest.value) return ''
-  if (!heroId.value) return 'Choose a hero on the quest list to work on this.'
   if (!canAct.value) return 'This quest is assigned to another hero.'
   if (!open.value) return 'This quest is done.'
   return ''
@@ -95,7 +87,7 @@ async function load() {
 async function accept() {
   if (!quest.value || !heroId.value) return
   try {
-    const updated = await claimQuest(quest.value.id, heroId.value)
+    const updated = await claimQuest(quest.value.id)
     quest.value = { ...quest.value, status: updated.status }
   } catch {
     error.value = 'Could not accept the quest.'
@@ -115,7 +107,7 @@ async function send(text: string) {
   ]
   await scrollDown()
   try {
-    messages.value = (await sendChat(props.id, heroId.value, message)).messages
+    messages.value = (await sendChat(props.id, message)).messages
   } catch {
     messages.value = messages.value.slice(0, -1)
     draft.value = message
@@ -126,8 +118,26 @@ async function send(text: string) {
   }
 }
 
-async function choosePhoto() {
+const RATIONALE_KEY = 'maihelp.camera-rationale'
+const askingCamera = ref(false)
+
+/** Explain the permission before the system dialog appears (once, native app only). */
+function choosePhoto() {
   if (sending.value || !canAct.value || !open.value) return
+  if (Capacitor.isNativePlatform() && !localStorage.getItem(RATIONALE_KEY)) {
+    askingCamera.value = true
+    return
+  }
+  return takePhoto()
+}
+
+function confirmRationale() {
+  localStorage.setItem(RATIONALE_KEY, '1')
+  askingCamera.value = false
+  return takePhoto()
+}
+
+async function takePhoto() {
   const image = await capturePhoto()
   if (!image) return
   photoError.value = ''
@@ -151,7 +161,7 @@ async function submitPhoto() {
   try {
     let result
     try {
-      result = await sendPhoto(props.id, heroId.value, image)
+      result = await sendPhoto(props.id, image)
     } catch {
       // Keep the photo, so one tap sends it again.
       preview.value = image
@@ -160,7 +170,7 @@ async function submitPhoto() {
     }
     await load()
     if (result.verified) {
-      victory.value = { points: result.points_awarded, heroes: await fetchHeroes().catch(() => []) }
+      victory.value = { points: result.points_awarded }
     }
   } finally {
     sending.value = false
@@ -175,12 +185,11 @@ onMounted(load)
 <template>
   <div class="mx-auto flex h-dvh max-w-md flex-col">
     <VictoryModal
-      v-if="victory && heroId"
+      v-if="victory"
       :points="victory.points"
-      :heroes="victory.heroes"
-      :hero-id="heroId"
       @close="router.push('/')"
     />
+    <CameraRationale v-if="askingCamera" @ok="confirmRationale" @cancel="askingCamera = false" />
     <PhotoReview
       v-if="preview"
       :image="preview"
@@ -241,7 +250,8 @@ onMounted(load)
             <img v-if="sentPhoto" :src="`data:image/jpeg;base64,${sentPhoto}`" alt="The rejected photo" class="h-20 w-20 rounded-lg object-cover" />
             <p class="flex-1 text-sm">{{ rejection }}</p>
           </div>
-          <p class="mt-2 text-xs text-muted">Checked by an AI, which can be wrong.</p>
+          <p class="mt-2 text-sm">Tip: get closer, use more light, and keep the whole item in the frame.</p>
+          <p class="mt-1 text-xs text-muted">Checked by an AI, which can be wrong. If you are sure the problem is fixed, ask the AI Princess or contact the Guild Master.</p>
         </section>
 
         <section class="space-y-3" aria-live="polite">
@@ -249,7 +259,7 @@ onMounted(load)
           <p v-if="quest.princess_message" class="card mr-10 px-4 py-2.5 text-sm">{{ quest.princess_message }}</p>
           <template v-for="(m, i) in messages" :key="m.id > 0 ? m.id : `pending-${i}`">
             <p v-if="m.sender === 'HERO'" class="ml-10 whitespace-pre-wrap rounded-xl bg-accent px-4 py-2.5 text-sm text-white">
-              {{ m.body === PHOTO_MESSAGE ? 'Proof photo sent' : m.body }}
+              {{ PHOTO_MESSAGES.includes(m.body) ? 'Proof photo sent' : m.body }}
             </p>
             <p v-else-if="m.sender === 'SYSTEM'" class="text-center text-xs text-muted">{{ m.body }}</p>
             <p v-else class="card mr-10 whitespace-pre-wrap px-4 py-2.5 text-sm">{{ m.body }}</p>
