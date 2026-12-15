@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
-import { claimQuest, fetchQuest, sendChat, sendPhoto, type Message, type QuestDetail } from '@/api'
+import { ApiError, claimQuest, fetchQuest, sendChat, sendPhoto, type Message, type QuestDetail } from '@/api'
 import AppIcon from '@/components/AppIcon.vue'
 import PermissionRationale from '@/components/PermissionRationale.vue'
 import PhotoReview from '@/components/PhotoReview.vue'
@@ -11,9 +11,11 @@ import { capturePhoto } from '@/camera'
 import { Capacitor } from '@capacitor/core'
 import { priority, statusLabel } from '@/quest'
 import { useAuthStore } from '@/stores/auth'
+import { useBoardStore } from '@/stores/board'
 
 const props = defineProps<{ id: string }>()
 const auth = useAuthStore()
+const board = useBoardStore()
 const router = useRouter()
 const victory = ref<{ points: number } | null>(null)
 
@@ -26,7 +28,8 @@ const error = ref('')
 const stream = ref<HTMLElement | null>(null)
 /** Why the last photo was rejected; shown next to the photo itself. */
 const rejection = computed(() =>
-  quest.value?.status === 'NEEDS_RETRY'
+  // Not while a new photo is being checked: the old reason would look like the answer to it.
+  quest.value?.status === 'NEEDS_RETRY' && !inspecting.value
     ? [...messages.value].reverse().find((m) => m.sender === 'AI_PRINCESS')?.body
     : undefined,
 )
@@ -63,6 +66,15 @@ const heroId = computed(() => auth.user?.id ?? null)
 const canAct = computed(
   () => !!quest.value && !!heroId.value && heroId.value === quest.value.assigned_hero_id,
 )
+/** The quest was deleted (for example a demo reset) or reassigned while this page was open. */
+const missing = ref(false)
+const gone = computed(
+  () => missing.value || (board.totalPoints !== null && !board.quests.some((q) => q.id === props.id)),
+)
+const fail = (e: unknown, text: string) => {
+  if (e instanceof ApiError && (e.status === 404 || e.status === 403)) missing.value = true
+  else error.value = text
+}
 const open = computed(() => quest.value && quest.value.status !== 'RESOLVED')
 const hint = computed(() => {
   if (!quest.value) return ''
@@ -82,8 +94,8 @@ async function load() {
     quest.value = detail
     messages.value = detail.messages
     error.value = ''
-  } catch {
-    error.value = 'Could not load this quest.'
+  } catch (e) {
+    fail(e, 'Could not load this quest.')
   }
 }
 
@@ -92,8 +104,8 @@ async function accept() {
   try {
     const updated = await claimQuest(quest.value.id)
     quest.value = { ...quest.value, status: updated.status }
-  } catch {
-    error.value = 'Could not accept the quest.'
+  } catch (e) {
+    fail(e, 'Could not accept the quest.')
   }
 }
 
@@ -111,10 +123,10 @@ async function send(text: string) {
   await scrollDown()
   try {
     messages.value = (await sendChat(props.id, message)).messages
-  } catch {
+  } catch (e) {
     messages.value = messages.value.slice(0, -1)
     draft.value = message
-    error.value = 'Message not sent. Please try again.'
+    fail(e, 'Message not sent. Please try again.')
   } finally {
     sending.value = false
     await scrollDown()
@@ -323,7 +335,11 @@ onBeforeUnmount(() => clearInterval(refresh))
         {{ error }}
         <button v-if="!quest" class="min-h-12 shrink-0 font-bold underline" @click="load">Try again</button>
       </p>
-      <p v-if="hint" class="py-3 text-center text-sm text-muted">{{ hint }}</p>
+      <template v-if="gone">
+        <p class="text-center text-sm">This quest no longer exists. It was removed or given to someone else.</p>
+        <RouterLink to="/" class="btn btn-primary">Back to quests</RouterLink>
+      </template>
+      <p v-else-if="hint" class="py-3 text-center text-sm text-muted">{{ hint }}</p>
       <template v-else-if="quest">
         <p class="text-center text-sm text-muted">{{ nextStep }}</p>
         <button v-if="inspecting" class="btn btn-primary animate-pulse" disabled>Checking photo, about 20 s…</button>

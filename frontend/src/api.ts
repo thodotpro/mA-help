@@ -105,6 +105,16 @@ export const setUnauthorizedHandler = (handler: () => void) => (onUnauthorized =
 
 type Method = 'GET' | 'POST' | 'PATCH' | 'PUT'
 
+/** A failed request; the status tells the screens whether the thing they show still exists. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message)
+  }
+}
+
 async function request<T>(method: Method, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = {}
   const token = getToken()
@@ -116,7 +126,7 @@ async function request<T>(method: Method, path: string, body?: unknown): Promise
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   if (response.status === 401 && token) onUnauthorized()
-  if (!response.ok) throw new Error(`${path} failed with ${response.status}`)
+  if (!response.ok) throw new ApiError(`${path} failed with ${response.status}`, response.status)
   return (await response.json()) as T
 }
 

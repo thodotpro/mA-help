@@ -2,7 +2,8 @@
 import { ref, watch } from 'vue'
 import { RouterView, useRouter } from 'vue-router'
 import PermissionRationale from '@/components/PermissionRationale.vue'
-import { alreadyAsked, openQuestOnTap, requestPermission } from '@/notify'
+import { alreadyAsked, requestPermission } from '@/notify'
+import { openQuestOnTap, startWatcher, stopWatcher } from '@/watcher'
 import NotificationBanners from '@/components/NotificationBanners.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useBoardStore } from '@/stores/board'
@@ -26,8 +27,12 @@ watch(
   (id) => {
     if (id) {
       void board.start()
+      startWatcher(auth.isAdmin)
       askingNotifications.value = !alreadyAsked()
-    } else board.stop()
+    } else {
+      board.stop()
+      stopWatcher()
+    }
   },
   { immediate: true },
 )
